@@ -9,6 +9,7 @@ import type { Transaction } from 'firebase-admin/firestore';
 import { INCLUDED_INTEGRATED_GPU_ID, createIntegratedGpuPart } from '../integrated-graphics';
 import { includedCpuCoolerName } from '../included-cpu-cooler';
 import { revalidateTag, unstable_cache } from 'next/cache';
+import { clearBuilderCatalogCache } from './builder-catalog';
 
 export const PUBLIC_PARTS_CACHE_TAG = 'public-parts-catalog';
 const COMPATIBILITY_SPEC_KEYS = [
@@ -147,6 +148,11 @@ export const listPublicPartsCatalog = unstable_cache(
 );
 
 export function invalidatePublicPartsCatalog() {
+  try {
+    clearBuilderCatalogCache();
+  } catch {
+    /* ignore outside server context */
+  }
   try {
     revalidateTag(PUBLIC_PARTS_CACHE_TAG);
   } catch (error) {

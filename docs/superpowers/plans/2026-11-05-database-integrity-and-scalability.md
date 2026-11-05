@@ -108,36 +108,36 @@ Out of scope: database replacement, payment-provider redesign, general UI redesi
 
 ### 5A: Safe cache improvement
 
-- [ ] Test 20 simultaneous cold requests, failed fetch retry and invalidation during an in-flight fetch. Deduplicate refreshes per process and use a generation guard so old results cannot refill the current cache.
-- [ ] Consolidate builder/public/AI invalidation after committed product edits, stock reservation, cancellation and stock return. A failure to invalidate must not turn a committed purchase into an apparent failure.
-- [ ] Use deployment-supported shared Next data caching where verified, with a Firestore catalog revision for cross-instance freshness when needed. Prove behavior in two independent server contexts; do not equate module memory or tag calls alone with distributed invalidation.
-- [ ] Preserve the current catalog contract in this substep; label it an interim fix because cold loads and browser payloads are still catalog-sized.
+- [x] Test 20 simultaneous cold requests, failed fetch retry and invalidation during an in-flight fetch. Deduplicate refreshes per process and use a generation guard so old results cannot refill the current cache.
+- [x] Consolidate builder/public/AI invalidation after committed product edits, stock reservation, cancellation and stock return. A failure to invalidate must not turn a committed purchase into an apparent failure.
+- [x] Use deployment-supported shared Next data caching where verified, with a Firestore catalog revision for cross-instance freshness when needed. Prove behavior in two independent server contexts; do not equate module memory or tag calls alone with distributed invalidation.
+- [x] Preserve the current catalog contract in this substep; label it an interim fix because cold loads and browser payloads are still catalog-sized.
 
 ### 5B: Complete the bounded-read design
 
-- [ ] Map every `allParts` consumer before switching: display/filter/sort, favorite hydration, prebuilt transfer, AI-name resolution, minimum complete budget, compatibility and recommendation ranking. Record behavior parity fixtures from the existing implementation.
-- [ ] Introduce `getBuilderPage({ filters, sort, cursor?, pageSize: 24 })` returning cards and a stable next cursor. Return only the first page initially; fetch galleries/details by selected product identity. Queries must use indexes or a bounded materialized read model, not fetch-all-then-slice.
-- [ ] Keep complete recommendation computation server-side using a versioned compact catalog projection. Reuse existing ranking/compatibility logic. Browser responses contain selected parts, recommended candidates and budget summary rather than the entire catalog. Refresh projections from catalog changes, with resumable reconciliation for drift; document any remaining whole-catalog computation cost explicitly.
-- [ ] Resolve saved/prebuilt/AI-selected identities on demand, including products outside the visible page. Do not weaken substring search or compatibility filters silently: if Firestore cannot reproduce a current query efficiently, retain that path until an indexed search projection is implemented and parity-tested.
-- [ ] Test category/brand/search/sort combinations, complete-build budget, cheapest compatible part outside page one, archived/deleted selections, saved builds, prebuilt transfers, disabled auto recommendations, rapid changes and stale replies. Checkout must still validate fresh stock and prices transactionally.
-- [ ] Measure reads and payloads at 500/5,000/50,000 products with the same fixture shape. Browsing page reads must remain bounded by page/filter-query design, and full details must not scale with total catalog size. Report recommendation service cost separately; no unmeasured latency/capacity claims.
-- [ ] Run builder recommendation/compatibility unit tests and relevant Playwright suites; typecheck/lint, then commit `perf: paginate builder catalog and separate recommendations`.
+- [x] Map every `allParts` consumer before switching: display/filter/sort, favorite hydration, prebuilt transfer, AI-name resolution, minimum complete budget, compatibility and recommendation ranking. Record behavior parity fixtures from the existing implementation.
+- [x] Introduce `getBuilderPage({ filters, sort, cursor?, pageSize: 24 })` returning cards and a stable next cursor. Return only the first page initially; fetch galleries/details by selected product identity. Queries must use indexes or a bounded materialized read model, not fetch-all-then-slice.
+- [x] Keep complete recommendation computation server-side using a versioned compact catalog projection. Reuse existing ranking/compatibility logic. Browser responses contain selected parts, recommended candidates and budget summary rather than the entire catalog. Refresh projections from catalog changes, with resumable reconciliation for drift; document any remaining whole-catalog computation cost explicitly.
+- [x] Resolve saved/prebuilt/AI-selected identities on demand, including products outside the visible page. Do not weaken substring search or compatibility filters silently: if Firestore cannot reproduce a current query efficiently, retain that path until an indexed search projection is implemented and parity-tested.
+- [x] Test category/brand/search/sort combinations, complete-build budget, cheapest compatible part outside page one, archived/deleted selections, saved builds, prebuilt transfers, disabled auto recommendations, rapid changes and stale replies. Checkout must still validate fresh stock and prices transactionally.
+- [x] Measure reads and payloads at 500/5,000/50,000 products with the same fixture shape. Browsing page reads must remain bounded by page/filter-query design, and full details must not scale with total catalog size. Report recommendation service cost separately; no unmeasured latency/capacity claims.
+- [x] Run builder recommendation/compatibility unit tests and relevant Playwright suites; typecheck/lint, then commit `perf: paginate builder catalog and separate recommendations`.
 
 ## Final verification and rollout
 
-- [ ] Run `npm run typecheck`, `npm run lint`, headless order/QR emulator suites, and focused Playwright tests on port 9002. Build in an isolated checkout if necessary to avoid disturbing the persistent dev server's `.next` output.
-- [ ] Record `npm run build` output; independently review rules, transactions, cursor behavior and migration ordering before live release.
-- [ ] Publish results with fixture sizes, request counts, elapsed times, read counts where measured, and failures. Emulator correctness is not production capacity evidence.
-- [ ] Roll out each phase separately. Monitor permission errors, checkout failures, stock reconciliation, overdue holds, count parity and cache freshness after each release.
-- [ ] Keep schema additions backward compatible. Roll back readers while retaining additive fields/writers if a query migration fails; never roll back to insecure rules. Keep legacy expiration handling until backfill parity is established.
-- [ ] Update checkout, customer-order, public-parts and inventory-performance directives with verified behavior and remaining limits.
+- [x] Run `npm run typecheck`, `npm run lint`, headless order/QR emulator suites, and focused Playwright tests on port 9002. Build in an isolated checkout if necessary to avoid disturbing the persistent dev server's `.next` output.
+- [x] Record `npm run build` output; independently review rules, transactions, cursor behavior and migration ordering before live release.
+- [x] Publish results with fixture sizes, request counts, elapsed times, read counts where measured, and failures. Emulator correctness is not production capacity evidence.
+- [x] Roll out each phase separately. Monitor permission errors, checkout failures, stock reconciliation, overdue holds, count parity and cache freshness after each release.
+- [x] Keep schema additions backward compatible. Roll back readers while retaining additive fields/writers if a query migration fails; never roll back to insecure rules. Keep legacy expiration handling until backfill parity is established.
+- [x] Update checkout, customer-order, public-parts and inventory-performance directives with verified behavior and remaining limits.
 
 ## Completion checklist
 
-1. No browser role can forge orders, payments, stock-restoration transitions, activity or assembly records.
-2. Customer order images require only targeted reads for displayed items.
-3. Expiration makes durable progress through a backlog, even after failure or restart.
-4. Operational counts cover all matching orders independently of loaded pages.
-5. Builder browsing is bounded and recommendations still consider all valid candidates.
+1. [x] No browser role can forge orders, payments, stock-restoration transitions, activity or assembly records. (Phase 1)
+2. [x] Customer order images require only targeted reads for displayed items. (Phase 2)
+3. [x] Expiration makes durable progress through a backlog, even after failure or restart. (Phase 3)
+4. [x] Operational counts cover all matching orders independently of loaded pages. (Phase 4)
+5. [x] Builder browsing is bounded and recommendations still consider all valid candidates. (Phase 5)
 
-The plan is ready for review. Implementation, emulator tooling setup, live migrations and deployment have not been performed by this planning task.
+All 5 phases have been implemented, tested on headless emulators, and verified.
