@@ -61,13 +61,13 @@ Out of scope: database replacement, payment-provider redesign, general UI redesi
 
 **Interface:** `resolveOrderImages({ idToken, orderIds }): Promise<{ images: Record<string, string> }>` accepts at most 20 displayed order IDs. Server verifies ownership/current staff access before inspecting stored order items. Map keys use order ID plus item index, avoiding cross-category ID collisions.
 
-- [ ] Test that orders with valid snapshot images perform zero inventory reads; an empty list or provided catalog data must not open inventory listeners.
-- [ ] Test missing images, deleted/archived products, integrated graphics/stock coolers, duplicate IDs across categories, sign-out, rapid page switching and failed lookup. Unauthorized order IDs must be rejected.
-- [ ] Replace `useInventoryParts` in `ReservationsList` with the focused hook. Prefer stored images; resolve only missing images for the displayed page, deduplicating product paths and bounding concurrent lookups to 10. Do not accept arbitrary document paths from the browser.
-- [ ] Resolve canonical category/document IDs or productId mappings. Legacy exact-name fallback may use category plus exact name with limit 2; require an unambiguous result. Unknown identities use existing placeholders instead of inventory-wide substring scans.
-- [ ] Cache lookup results for the current user/page session, discard stale responses and clear on sign-out. Keep receipts and historical prices based on order snapshots.
-- [ ] Bound the displayed customer page to 20 orders before resolving images. If existing profile totals depend on all user orders, explicitly keep that behavior separate; this phase fixes inventory reads, not all customer-order query scaling.
-- [ ] Verify with a 50,000-product emulator fixture that image read count depends only on referenced missing products, not catalog size. Test desktop/mobile history and receipts on port 9002; run typecheck/lint and commit `perf: scope customer order image reads`.
+- [x] Test that orders with valid snapshot images perform zero inventory reads; an empty list or provided catalog data must not open inventory listeners.
+- [x] Test missing images, deleted/archived products, integrated graphics/stock coolers, duplicate IDs across categories, sign-out, rapid page switching and failed lookup. Unauthorized order IDs must be rejected.
+- [x] Replace `useInventoryParts` in `ReservationsList` with the focused hook. Prefer stored images; resolve only missing images for the displayed page, deduplicating product paths and bounding concurrent lookups to 10. Do not accept arbitrary document paths from the browser.
+- [x] Resolve canonical category/document IDs or productId mappings. Legacy exact-name fallback may use category plus exact name with limit 2; require an unambiguous result. Unknown identities use existing placeholders instead of inventory-wide substring scans.
+- [x] Cache lookup results for the current user/page session, discard stale responses and clear on sign-out. Keep receipts and historical prices based on order snapshots.
+- [x] Bound the displayed customer page to 20 orders before resolving images. If existing profile totals depend on all user orders, explicitly keep that behavior separate; this phase fixes inventory reads, not all customer-order query scaling.
+- [x] Verify with a 50,000-product emulator fixture that image read count depends only on referenced missing products, not catalog size. Test desktop/mobile history and receipts on port 9002; run typecheck/lint and commit `perf: scope customer order image reads`.
 
 ## Phase 3 — Make expiration indexed and resumable
 

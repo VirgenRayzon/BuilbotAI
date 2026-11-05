@@ -39,6 +39,9 @@ const run = (args) =>
 console.log('Running headless order security integration tests...');
 await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/order-security.integration.ts']);
 
+console.log('Running headless order item image integration tests...');
+await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/order-images.integration.ts']);
+
 if (process.argv.includes('--include-qr')) {
   console.log('Running QR inventory integration tests...');
   await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/qr-inventory.integration.ts']);

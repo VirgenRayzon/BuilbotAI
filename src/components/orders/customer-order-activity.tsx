@@ -27,12 +27,14 @@ import {
 interface CustomerOrderActivityProps {
   order: Order;
   catalogParts?: Part[] | null;
+  resolvedImages?: Record<string, string>;
   className?: string;
 }
 
 export function CustomerOrderActivity({
   order,
   catalogParts,
+  resolvedImages,
   className,
 }: CustomerOrderActivityProps) {
   const [showPickingDetails, setShowPickingDetails] = useState(false);
@@ -284,12 +286,12 @@ export function CustomerOrderActivity({
                     <Collapse in={showPickingDetails}>
                       <div className="mt-2.5 pt-2 border-t border-slate-200/80 divide-y divide-slate-200/70 overflow-hidden dark:border-white/10 dark:divide-white/5">
                         {pickingItems.map((pickItem) => {
-                          const orderItem = currentRig?.items.find(
+                          const orderItemIdx = currentRig?.items.findIndex(
                             (it) => it.lineId === pickItem.lineId || it.id === pickItem.partId || it.productId === pickItem.partId
                           );
-                          const rawImg = orderItem
-                            ? resolveOrderItemImageUrl(orderItem, order.items || [], catalogParts)
-                            : null;
+                          const orderItem = orderItemIdx !== undefined && orderItemIdx >= 0 ? currentRig?.items[orderItemIdx] : undefined;
+                          const resolvedKey = orderItemIdx !== undefined && orderItemIdx >= 0 ? `${order.id}:${orderItemIdx}` : null;
+                          const rawImg = (resolvedKey && resolvedImages?.[resolvedKey]) || (orderItem ? resolveOrderItemImageUrl(orderItem, order.items || [], catalogParts) : null);
                           const resolvedImg = rawImg ? getOptimizedStorageUrl(rawImg) || rawImg : null;
 
                           return (

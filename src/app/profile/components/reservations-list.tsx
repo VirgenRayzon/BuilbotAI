@@ -33,10 +33,8 @@ import {
 } from "@/lib/customer-order-workflow";
 import { CustomerOrderActivity } from "@/components/orders/customer-order-activity";
 import { DownloadReceiptButton } from "@/components/orders/download-receipt-button";
-import { resolveOrderItemImageUrl } from "@/lib/order-image-resolver";
 import { OptimizedImage } from "@/components/ui/optimized-image";
-import { useFirestore } from "@/firebase";
-import { useInventoryParts } from "@/firebase/firestore/use-inventory-parts";
+import { useOrderItemImages } from "@/hooks/use-order-item-images";
 import Link from "next/link";
 
 interface ReservationsListProps {
@@ -60,9 +58,8 @@ export function ReservationsList({
   emptyIcon,
   emptyThemeColor,
 }: ReservationsListProps) {
-  const firestore = useFirestore();
-  const { data: liveCatalogParts } = useInventoryParts(firestore);
-  const catalogParts = propCatalogParts || liveCatalogParts;
+  const { images: resolvedImages, getImage } = useOrderItemImages(reservations);
+  const catalogParts = propCatalogParts || null;
   if (loading && reservations.length === 0) return <ProfileListSkeleton />;
 
   if (reservations.length === 0) {
@@ -181,7 +178,7 @@ export function ReservationsList({
 
               {/* Order Activity Stepper & Courier details */}
               {showActivity && (
-                <CustomerOrderActivity order={reservation} catalogParts={catalogParts} />
+                <CustomerOrderActivity order={reservation} catalogParts={catalogParts} resolvedImages={resolvedImages} />
               )}
 
               {/* Items List */}
@@ -189,11 +186,7 @@ export function ReservationsList({
                 <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-200 dark:divide-white/5">
                   {reservation.items.map((item, idx) => {
                     const qty = item.quantity && item.quantity > 0 ? item.quantity : 1;
-                    const rawImg = resolveOrderItemImageUrl(
-                      item,
-                      reservation.items,
-                      catalogParts
-                    );
+                    const rawImg = getImage(reservation.id, idx, item);
                     const resolvedImg = getOptimizedStorageUrl(rawImg) || rawImg;
 
                     return (
