@@ -201,6 +201,9 @@ export type Order = {
   stockExceptions?: Array<{ path: string; quantity: number }>;
   createdAt: any; // Firestore Timestamp
   updatedAt?: any;
+  holdExpiresAt?: string | null;
+  queueStage?: OrderFulfillmentStage | 'cancelled';
+  querySchemaVersion?: number;
 };
 
 export type OrderFulfillmentStage =

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { writeOrderChange } from '@/lib/server/order-activity';
 import * as admin from "firebase-admin";
 import { getAdminFirestore } from "@/firebase/server-init";
@@ -292,75 +293,199 @@ export async function autoCancelExpiredOrderInternal(options: {
   }
 }
 
+export interface OrderSweepResult {
+  success: boolean;
+  scannedCount: number;
+  cancelledCount: number;
+  failedCount: number;
+  hasMore: boolean;
+  checkpointId: string;
+  error?: string;
+}
+
 /**
- * Paginates through all pending orders in cursor batches of 100 (no 50-order ceiling)
- * and cancels every unpaid online order past the 1-hour hold window.
+ * Sweeps expired unpaid online holds using indexed queries and durable checkpoints.
+ * Queries `holdExpiresAt <= capturedRunTime` with compound ordering on holdExpiresAt, __name__.
+ * Uses a durable lease to prevent overlapping worker races and never starves behind non-expiring COD orders.
  */
 export async function runExpiredOrdersSweep(
   actorUid: string = "system_cron",
   batchSize: number = 100,
   maxBatches: number = 50
-): Promise<{
-  success: boolean;
-  scannedCount: number;
-  cancelledCount: number;
-  error?: string;
-}> {
+): Promise<OrderSweepResult> {
   const firestore = getAdminFirestore();
+  const workerId = `worker_${randomUUID().slice(0, 8)}`;
+  const checkpointRef = firestore.collection("sweepCheckpoints").doc("order_expiration");
+
   let scannedCount = 0;
   let cancelledCount = 0;
-  let lastDocId: string | null = null;
+  let failedCount = 0;
+  let hasMore = false;
+  let cursorExpiresAt: string | null = null;
+  let cursorDocId: string | null = null;
+  const failedDocIds = new Set<string>();
 
   try {
+    // 1. Lease acquisition and checkpoint retrieval
+    const leaseAcquired = await firestore.runTransaction(async (tx) => {
+      const snap = await tx.get(checkpointRef);
+      const data = snap.data();
+      const nowMs = Date.now();
+
+      if (
+        data?.leaseExpiresAtMs &&
+        data.leaseExpiresAtMs > nowMs &&
+        data.leaseOwner &&
+        data.leaseOwner !== workerId
+      ) {
+        return false;
+      }
+
+      cursorExpiresAt = data?.cursorExpiresAt ?? null;
+      cursorDocId = data?.cursorDocId ?? null;
+      if (Array.isArray(data?.failedDocIds)) {
+        data.failedDocIds.forEach((id: string) => failedDocIds.add(id));
+      }
+
+      tx.set(
+        checkpointRef,
+        {
+          leaseOwner: workerId,
+          leaseExpiresAtMs: nowMs + 60_000,
+          updatedAt: admin.firestore.Timestamp.now(),
+        },
+        { merge: true }
+      );
+      return true;
+    });
+
+    if (!leaseAcquired) {
+      return {
+        success: true,
+        scannedCount: 0,
+        cancelledCount: 0,
+        failedCount: 0,
+        hasMore: true,
+        checkpointId: checkpointRef.id,
+        error: "Sweep lease currently held by another worker.",
+      };
+    }
+
+    const capturedRunTime = new Date().toISOString();
+
+    // 2. Query expired holds indexed by `holdExpiresAt`
     for (let page = 0; page < maxBatches; page++) {
       let queryRef = firestore
         .collection("orders")
-        .where("status", "==", "pending")
-        .orderBy(admin.firestore.FieldPath.documentId())
+        .where("holdExpiresAt", "<=", capturedRunTime)
+        .orderBy("holdExpiresAt", "asc")
+        .orderBy(admin.firestore.FieldPath.documentId(), "asc")
         .limit(batchSize);
 
-      if (lastDocId) {
-        queryRef = queryRef.startAfter(lastDocId);
+      if (cursorExpiresAt && cursorDocId) {
+        queryRef = queryRef.startAfter(cursorExpiresAt, cursorDocId);
       }
 
       const snap = await queryRef.get();
-      if (snap.empty) break;
-
-      scannedCount += snap.size;
-      lastDocId = snap.docs[snap.docs.length - 1].id;
+      if (snap.empty) {
+        hasMore = false;
+        break;
+      }
 
       for (const docSnap of snap.docs) {
-        const data = docSnap.data() as Order;
-        if (
-          isOrderPendingWithNoProgression(data) &&
-          isOrderExpired(data.createdAt)
-        ) {
+        scannedCount += 1;
+        const docId = docSnap.id;
+        cursorExpiresAt = (docSnap.get("holdExpiresAt") as string) || null;
+        cursorDocId = docId;
+
+        // Skip permanently failed records to avoid starvation
+        if (failedDocIds.has(docId)) {
+          continue;
+        }
+
+        try {
           const res = await autoCancelExpiredOrderInternal({
-            orderId: docSnap.id,
+            orderId: docId,
             callerUid: actorUid,
             isTrustedSystemOrStaff: true,
           });
           if (res.success && res.cancelled) {
             cancelledCount += 1;
           }
+        } catch (itemErr) {
+          console.error(`[Sweep] Failed to cancel expired order ${docId}:`, itemErr);
+          failedCount += 1;
+          failedDocIds.add(docId);
         }
       }
 
-      if (snap.size < batchSize) break;
+      // Checkpoint progress after each page
+      await checkpointRef.update({
+        cursorExpiresAt,
+        cursorDocId,
+        failedDocIds: Array.from(failedDocIds).slice(-100),
+        updatedAt: admin.firestore.Timestamp.now(),
+      });
+
+      if (snap.size < batchSize) {
+        hasMore = false;
+        break;
+      }
+      hasMore = true;
     }
 
-    return { success: true, scannedCount, cancelledCount };
+    // 3. Reset cursor when the entire backlog has been traversed
+    if (!hasMore) {
+      cursorExpiresAt = null;
+      cursorDocId = null;
+    }
+
+    // 4. Release worker lease
+    await checkpointRef.set(
+      {
+        cursorExpiresAt,
+        cursorDocId,
+        leaseOwner: null,
+        leaseExpiresAtMs: 0,
+        failedDocIds: Array.from(failedDocIds).slice(-100),
+        updatedAt: admin.firestore.Timestamp.now(),
+      },
+      { merge: true }
+    );
+
+    return {
+      success: true,
+      scannedCount,
+      cancelledCount,
+      failedCount,
+      hasMore,
+      checkpointId: checkpointRef.id,
+    };
   } catch (error) {
     console.error("Failed to sweep expired pending orders:", error);
+
+    // Try to release lease on failure
+    try {
+      await checkpointRef.set(
+        {
+          leaseOwner: null,
+          leaseExpiresAtMs: 0,
+          updatedAt: admin.firestore.Timestamp.now(),
+        },
+        { merge: true }
+      );
+    } catch {
+      /* ignore */
+    }
+
     return {
       success: false,
       scannedCount,
       cancelledCount,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Failed to sweep expired orders.",
+      failedCount,
+      hasMore,
+      checkpointId: checkpointRef.id,
+      error: error instanceof Error ? error.message : "Failed to sweep expired orders.",
     };
   }
 }
-

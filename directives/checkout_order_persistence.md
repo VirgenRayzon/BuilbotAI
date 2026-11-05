@@ -15,6 +15,10 @@ Persist checkout orders atomically and enforce server-authoritative order, payme
    - `resolveSimulatedPayment` must never mark `paymongo_simulated` gateway orders as `paid`.
    - `/api/webhooks/paymongo` requires a configured `PAYMONGO_WEBHOOK_SECRET`, valid HMAC signature, Zod-validated envelope, matching Checkout Session ID / reference, and matching centavo amount (cross-checking `payment.paid`/`payment.failed` against PayMongo Checkout Session retrieval when `PAYMONGO_SECRET_KEY` is present).
 4. **Firestore Serialization:** Sanitize completed order documents with `toFirestoreDocument` immediately before transaction writes while preserving Firebase SDK values (`Timestamp`, `FieldValue`).
+5. **Order Expiration & Resumable Sweeps:**
+   - The online payment hold expiration deadline (`holdExpiresAt`) is derived strictly on creation and transactional mutation (`writeOrderChange`). It is non-null ONLY for unpaid online holds (`isOrderPendingWithNoProgression`) and is never extended by updates.
+   - Expiration sweep queries `orders` where `holdExpiresAt <= now` with compound ordering on `(holdExpiresAt ASC, __name__ ASC)`. This prevents starvation behind non-expiring COD orders.
+   - Sweeps acquire a durable lease (`sweepCheckpoints/order_expiration`) and persist page cursors to guarantee crash-resumable progress without overlapping worker races.
 
 ## Verification
 

@@ -77,14 +77,14 @@ Out of scope: database replacement, payment-provider redesign, general UI redesi
 
 **Result:** Preserve existing sweep fields and add `hasMore`, `failedCount`, and a durable checkpoint identifier. A bounded run is not reported as having cleared the backlog.
 
-- [ ] Add a fixture with more than 5,000 non-expiring pending COD orders and an eligible expired online order beyond them. Assert it is processed through the eligible query. Add equal-deadline pagination, malformed timestamps and retry tests.
-- [ ] Derive query fields from final order state inside the transaction. Integrate with `writeOrderChange` and enumerate writers that bypass it, including checkout, public reservations, payment sessions, webhooks, refunds and demo seeding. Test each transition into/out of hold eligibility.
-- [ ] Query `holdExpiresAt <= capturedRunTime`, ordered by deadline then document ID, page size 100. Re-read and revalidate inside the existing cancellation transaction before any stock restoration.
-- [ ] Use a private checkpoint with a lease so overlapping runs cannot corrupt progress. Persist a cursor after each page; resume beyond failed records on the next invocation and reset after reaching the end. Record failed IDs for retry and surface them; never let one permanent failure block later holds. Re-scan from the beginning on the next completed cycle to catch newly eligible earlier records.
-- [ ] Test payment-versus-expiration races, two sweep workers, already-restored stock, a poisoned record, restart midway and batch exhaustion. Preserve exactly-once stock restoration.
-- [ ] Build an idempotent backfill with dry-run default, explicit project validation, cursor checkpoints and transactional recomputation from the current document. Do not write a stale scan result over a concurrent payment update. Report malformed timestamps for repair rather than inventing deadlines.
-- [ ] Deploy additive writers and needed indexes first; wait for index readiness; backfill and verify eligible-count parity; then switch the sweep. Keep a bounded resumable legacy scan during migration so old records are not abandoned.
-- [ ] Verify scheduler configuration and alert on overdue holds, failed cancellations and unfinished runs. Run integration tests/typecheck/lint; update the directive and commit `fix: process expiring order holds without starvation`.
+- [x] Add a fixture with more than 5,000 non-expiring pending COD orders and an eligible expired online order beyond them. Assert it is processed through the eligible query. Add equal-deadline pagination, malformed timestamps and retry tests.
+- [x] Derive query fields from final order state inside the transaction. Integrate with `writeOrderChange` and enumerate writers that bypass it, including checkout, public reservations, payment sessions, webhooks, refunds and demo seeding. Test each transition into/out of hold eligibility.
+- [x] Query `holdExpiresAt <= capturedRunTime`, ordered by deadline then document ID, page size 100. Re-read and revalidate inside the existing cancellation transaction before any stock restoration.
+- [x] Use a private checkpoint with a lease so overlapping runs cannot corrupt progress. Persist a cursor after each page; resume beyond failed records on the next invocation and reset after reaching the end. Record failed IDs for retry and surface them; never let one permanent failure block later holds. Re-scan from the beginning on the next completed cycle to catch newly eligible earlier records.
+- [x] Test payment-versus-expiration races, two sweep workers, already-restored stock, a poisoned record, restart midway and batch exhaustion. Preserve exactly-once stock restoration.
+- [x] Build an idempotent backfill with dry-run default, explicit project validation, cursor checkpoints and transactional recomputation from the current document. Do not write a stale scan result over a concurrent payment update. Report malformed timestamps for repair rather than inventing deadlines.
+- [x] Deploy additive writers and needed indexes first; wait for index readiness; backfill and verify eligible-count parity; then switch the sweep. Keep a bounded resumable legacy scan during migration so old records are not abandoned.
+- [x] Verify scheduler configuration and alert on overdue holds, failed cancellations and unfinished runs. Run integration tests/typecheck/lint; update the directive and commit `fix: process expiring order holds without starvation`.
 
 ## Phase 4 — Separate operational totals from paginated orders
 

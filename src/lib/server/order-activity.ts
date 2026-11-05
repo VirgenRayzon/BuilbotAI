@@ -5,6 +5,7 @@ import type { Order } from '@/lib/types';
 import type { OrderActivity } from '@/lib/order-activity';
 import { getOrderFulfillmentStage } from '@/lib/order-workflow';
 import { toFirestoreDocument } from '@/lib/firestore-document';
+import { deriveOrderQueryFields } from '@/lib/order-query-fields';
 
 export interface ActivityActor { actorId?: string; actorName: string; actorRole: string }
 
@@ -51,6 +52,7 @@ export function writeOrderChange(tx: Transaction, ref: DocumentReference, before
     add('inventory', `${patch.stockState === 'reserved' ? 'Inventory reserved' : 'Stock release processed'}: ${items.filter(item => !['included-stock-cooler', 'included-integrated-gpu'].includes(item.id)).map(item => `${item.name} ×${item.quantity || 1}`).join(', ')}.`,
       { before: before?.stockState || 'unknown', after: patch.stockState });
   }
-  const data = toFirestoreDocument({ ...patch, workflowRevision: (before?.workflowRevision || 0) + 1 });
+  const queryFields = deriveOrderQueryFields(next);
+  const data = toFirestoreDocument({ ...patch, ...queryFields, workflowRevision: (before?.workflowRevision || 0) + 1 });
   if (before) tx.update(ref, data); else tx.create(ref, data);
 }
