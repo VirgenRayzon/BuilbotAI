@@ -45,6 +45,9 @@ await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/order-images.integr
 console.log('Running headless order expiration integration tests...');
 await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/order-expiration.integration.ts']);
 
+console.log('Running headless order queries and operational counts integration tests...');
+await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/order-queries.integration.ts']);
+
 if (process.argv.includes('--include-qr')) {
   console.log('Running QR inventory integration tests...');
   await run(['node_modules/tsx/dist/cli.mjs', '--test', 'tests/qr-inventory.integration.ts']);

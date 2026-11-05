@@ -25,6 +25,7 @@ import { OrderHistoryModal } from './order-history-modal';
 import { OrdersEmptyState, OrdersHeaderBar } from './orders-header-bar';
 import { OrderCardSkeleton } from '@/components/loading/order-card-skeleton';
 import type { OrderUnifiedFilterStage } from './order-status-config';
+import type { OrderCountsResult } from '@/lib/server/order-queries';
 
 export interface OrdersTabProps {
   orders: Order[];
@@ -51,6 +52,7 @@ export interface OrdersTabProps {
   onClearAllOrders?: () => Promise<boolean>;
   searchQuery?: string;
   onSearchQueryChange?: (value: string) => void;
+  serverCounts?: OrderCountsResult | null;
 }
 
 export function OrdersTab({
@@ -72,6 +74,7 @@ export function OrdersTab({
   onSweepExpiredOrders,
   searchQuery: controlledSearchQuery,
   onSearchQueryChange,
+  serverCounts,
 }: OrdersTabProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -110,6 +113,7 @@ export function OrdersTab({
     controlledSearchQuery,
     onSearchQueryChange,
     initialStageFilter: initialStage,
+    serverCounts,
     onStageChange: stage => {
       const params = new URLSearchParams(searchParams.toString());
       params.set('stage', stage);

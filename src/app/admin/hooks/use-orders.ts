@@ -3,7 +3,7 @@
 import { operationStorageKey, storedOrderOperation, clearStoredOrderOperation, sessionOperationStorage } from '@/lib/order-operation-cache';
 import type { StaffPaymentRequest, ReconcileRefund } from '@/lib/order-payment';
 import type { OrderOperation } from '@/lib/server/order-operations';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth, useFirestore } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, orderBy, limit } from 'firebase/firestore';
@@ -25,6 +25,8 @@ import {
 import { getOrderFulfillmentStage, getOrderFulfillmentStageLabel } from '@/lib/order-workflow';
 import { manageReservation, clearAllOrders } from '../reservation-actions';
 import { refundOrderByStaff, reconcileOrderRefundByStaff } from '../order-refund-actions';
+import { fetchOrderCountsAction, fetchOrderPageAction } from '../order-query-actions';
+import type { OrderCountsResult } from '@/lib/server/order-queries';
 
 export interface StaffRefundSubmission {
     amount: number;
@@ -53,7 +55,12 @@ export function useOrders(_profile?: UserProfile | null) {
         const key = operationStorageKey(auth?.currentUser?.uid || 'signed-out', orderId, payload);
         retries.current.delete(key); clearStoredOrderOperation(sessionOperationStorage(), key);
     };
-    const [orderLimit, setOrderLimit] = useState(100);
+    const [olderOrders, setOlderOrders] = useState<Order[]>([]);
+    const [loadingOlder, setLoadingOlder] = useState(false);
+    const [hasMorePages, setHasMorePages] = useState<boolean | null>(null);
+    const [orderCounts, setOrderCounts] = useState<OrderCountsResult | null>(null);
+    const [countsLoading, setCountsLoading] = useState(false);
+    const [countsError, setCountsError] = useState<string | null>(null);
     const [isSweepingExpired, setIsSweepingExpired] = useState(false);
 
     const ordersQuery = useMemo(() => {
@@ -61,13 +68,96 @@ export function useOrders(_profile?: UserProfile | null) {
         return query(
             collection(firestore, 'orders'),
             orderBy('createdAt', 'desc'),
-            limit(orderLimit)
+            limit(50)
         );
-    }, [firestore, orderLimit]);
+    }, [firestore]);
 
     const { data: recentOrders, loading: recentOrdersLoading } = useCollection<Order>(ordersQuery);
-    const orders = recentOrders || [];
-    const ordersLoading = recentOrdersLoading;
+
+    const orders = useMemo(() => {
+        const live = recentOrders || [];
+        if (olderOrders.length === 0) return live;
+        const seen = new Set(live.map((o) => o.id));
+        const merged = [...live];
+        for (const order of olderOrders) {
+            if (!seen.has(order.id)) {
+                seen.add(order.id);
+                merged.push(order);
+            }
+        }
+        return merged;
+    }, [recentOrders, olderOrders]);
+
+    const ordersLoading = recentOrdersLoading && olderOrders.length === 0;
+
+    const refreshCounts = useCallback(async () => {
+        const user = auth?.currentUser;
+        if (!user) return;
+        setCountsLoading(true);
+        try {
+            const idToken = await user.getIdToken();
+            const res = await fetchOrderCountsAction({ idToken });
+            if (res.success && res.data) {
+                setOrderCounts(res.data);
+                setCountsError(null);
+            } else if (!res.success && res.error) {
+                setCountsError(res.error);
+            }
+        } catch (err) {
+            console.warn('Failed to refresh order counts:', err);
+            setCountsError(err instanceof Error ? err.message : 'Failed to refresh counts');
+        } finally {
+            setCountsLoading(false);
+        }
+    }, [auth]);
+
+    useEffect(() => {
+        refreshCounts();
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                refreshCounts();
+            }
+        }, 30_000);
+        return () => clearInterval(interval);
+    }, [refreshCounts]);
+
+    const loadMoreOrders = async () => {
+        if (loadingOlder) return;
+        const currentOrders = orders;
+        if (currentOrders.length === 0) return;
+        const oldestOrder = currentOrders[currentOrders.length - 1];
+        setLoadingOlder(true);
+        try {
+            const user = auth?.currentUser;
+            if (!user) return;
+            const idToken = await user.getIdToken();
+            const res = await fetchOrderPageAction({
+                idToken,
+                cursor: {
+                    orderId: oldestOrder.id,
+                },
+                pageSize: 50,
+            });
+            if (res.success && res.data) {
+                setOlderOrders((prev) => {
+                    const seen = new Set(prev.map((o) => o.id));
+                    const next = [...prev];
+                    for (const o of res.data!.orders) {
+                        if (!seen.has(o.id)) {
+                            seen.add(o.id);
+                            next.push(o);
+                        }
+                    }
+                    return next;
+                });
+                setHasMorePages(res.data.hasMore);
+            }
+        } catch (err) {
+            console.error('Failed to load older orders page:', err);
+        } finally {
+            setLoadingOlder(false);
+        }
+    };
 
     const handleReservationAction = async (
         orderId: string,
@@ -80,6 +170,7 @@ export function useOrders(_profile?: UserProfile | null) {
             const result = await manageReservation({ orderId, action, idToken, operation: operationFor(orderId, { action }) });
             if (!result.success) throw new Error(result.error);
             clearOperation(orderId, { action });
+            refreshCounts();
             const label =
                 action === 'archive' ? 'Archived' : action === 'restore' ? 'Restored' : 'Deleted';
             toast({
@@ -118,6 +209,7 @@ export function useOrders(_profile?: UserProfile | null) {
                         : `Order ${orderId.substring(0, 8)} status updated to ${newStatus}.`,
             });
             clearOperation(orderId, { newStatus });
+            refreshCounts();
             return true;
         } catch (error) {
             console.error('Error updating order status:', error);
@@ -158,6 +250,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 description: `Payment request recorded for order ${orderId.substring(0, 8)}. Its current payment status is shown on the order.`,
             });
             clearOperation(orderId, { newPaymentStatus, reason: reason || "" });
+            refreshCounts();
             return true;
         } catch (error) {
             console.error('Error updating order payment status:', error);
@@ -197,6 +290,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 title: 'Fulfillment Updated',
                 description: `Order moved to ${stageLabel}.`,
             });
+            refreshCounts();
             return true;
         } catch (error) {
             console.error('handleUpdateFulfillmentStage error:', error);
@@ -238,6 +332,7 @@ export function useOrders(_profile?: UserProfile | null) {
                     : `Refund recorded (${result.reference}).`,
             });
             clearOperation(orderId, { refund: input });
+            refreshCounts();
             return true;
         } catch (error) {
             toast({
@@ -273,6 +368,7 @@ export function useOrders(_profile?: UserProfile | null) {
                           ? result.requiresReference ? 'The outcome is unconfirmed. Find the refund ID in PayMongo and use Verify Pending Refund. The hold remains in place.' : 'PayMongo is still processing this refund.'
                           : 'Pending refund status was reconciled.',
             });
+            refreshCounts();
             return true;
         } catch (error) {
             toast({
@@ -295,6 +391,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 title: 'Physical Stock Restored',
                 description: `Physical return confirmed for order ${orderId.slice(0, 8)}. Warehouse stock has been restored.`,
             });
+            refreshCounts();
             return true;
         } catch (error) {
             console.error('Confirm physical stock return error:', error);
@@ -321,6 +418,7 @@ export function useOrders(_profile?: UserProfile | null) {
                         ? `Auto-cancelled ${result.cancelledCount} expired unpaid online order(s) and restored stock.`
                         : `Scanned ${result.scannedCount ?? 0} pending order(s); no expired online holds found.`,
             });
+            refreshCounts();
             return result.cancelledCount;
         } catch (error) {
             toast({
@@ -345,6 +443,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 title: 'Orders Purged',
                 description: `Successfully removed all ${result.count ?? 0} order(s) and reservation(s) from the system.`,
             });
+            refreshCounts();
             return true;
         } catch (error) {
             console.error('Clear all orders failed:', error);
@@ -358,6 +457,22 @@ export function useOrders(_profile?: UserProfile | null) {
     };
 
     const stats = useMemo(() => {
+        if (orderCounts) {
+            return {
+                pendingOrdersCount: orderCounts.pendingOrdersCount,
+                completedOrdersCount: orderCounts.completedOrdersCount,
+                cancelledOrdersCount: orderCounts.cancelledOrdersCount,
+                stageCounts: orderCounts.stageCounts,
+                totalActive: orderCounts.totalActive,
+                totalArchived: orderCounts.totalArchived,
+                expiredOnlineHoldsCount: orderCounts.expiredOnlineHoldsCount,
+                asOf: orderCounts.asOf,
+                loading: countsLoading,
+                error: countsError,
+                serverCounts: orderCounts,
+            };
+        }
+
         let orderPlaced = 0;
         let assembling = 0;
         let outForDelivery = 0;
@@ -388,14 +503,25 @@ export function useOrders(_profile?: UserProfile | null) {
                 delivered,
                 cancelled,
             },
+            totalActive: orders.filter((o) => !o.isArchived).length,
+            totalArchived: orders.filter((o) => o.isArchived).length,
+            expiredOnlineHoldsCount: 0,
+            asOf: null,
+            loading: countsLoading,
+            error: countsError,
+            serverCounts: null,
         };
-    }, [orders]);
+    }, [orderCounts, orders, countsLoading, countsError]);
 
     return {
         orders,
         ordersLoading,
-        hasMoreOrders: (recentOrders?.length || 0) >= orderLimit,
-        loadMoreOrders: () => setOrderLimit((current) => current + 100),
+        hasMoreOrders: hasMorePages !== null ? hasMorePages : (recentOrders?.length || 0) >= 50,
+        loadMoreOrders,
+        loadingOlderOrders: loadingOlder,
+        refreshOrderCounts: refreshCounts,
+        orderCounts,
+        asOf: orderCounts?.asOf || null,
         isSweepingExpired,
         handleReservationAction,
         handleUpdateOrder,

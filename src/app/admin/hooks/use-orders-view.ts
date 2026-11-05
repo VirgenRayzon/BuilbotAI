@@ -16,6 +16,8 @@ import {
   type OrderUnifiedFilterStage,
 } from '../components/orders/order-status-config';
 
+import type { OrderCountsResult } from '@/lib/server/order-queries';
+
 interface UseOrdersViewOptions {
   orders: Order[];
   archived: boolean;
@@ -23,6 +25,7 @@ interface UseOrdersViewOptions {
   onSearchQueryChange?: (value: string) => void;
   initialStageFilter?: OrderUnifiedFilterStage;
   onStageChange?: (stage: OrderUnifiedFilterStage) => void;
+  serverCounts?: OrderCountsResult | null;
 }
 
 export function useOrdersView({

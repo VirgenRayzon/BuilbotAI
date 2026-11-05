@@ -10,6 +10,7 @@ import { exportSalesAnalyticsToExcel } from '@/lib/export-excel';
 import { useToast } from "@/hooks/use-toast";
 import type { Part, PrebuiltSystem, Order } from '@/lib/types';
 import { getNetCollectedAmount } from '@/lib/order-workflow';
+import { fetchAllOrdersForStaffAction } from '../order-query-actions';
 
 interface UseSalesActionsProps {
     orders: Order[];
@@ -78,9 +79,22 @@ export function useSalesActions({ orders, parts, prebuiltSystems }: UseSalesActi
         }
     };
 
-    const handleExportSales = () => {
+    const handleExportSales = async () => {
         setIsExportingSales(true);
         try {
+            let exportOrders = orders || [];
+            if (authUser) {
+                try {
+                    const idToken = await authUser.getIdToken();
+                    const allRes = await fetchAllOrdersForStaffAction({ idToken, maxLimit: 5000 });
+                    if (allRes.success && allRes.data && allRes.data.length > 0) {
+                        exportOrders = allRes.data;
+                    }
+                } catch {
+                    /* fallback to orders */
+                }
+            }
+
             const now = new Date();
             const dataPoints = Array.from({ length: 7 }, (_, i) => {
                 const d = new Date(now);
@@ -92,7 +106,7 @@ export function useSalesActions({ orders, parts, prebuiltSystems }: UseSalesActi
             const dataMap = new Map<string, number>();
             dataPoints.forEach(p => dataMap.set(p.name, 0));
 
-            (orders || []).filter(o => getNetCollectedAmount(o) > 0).forEach(order => {
+            (exportOrders || []).filter(o => getNetCollectedAmount(o) > 0).forEach(order => {
                 const paymentDate = order.paidAt || order.createdAt;
                 const date = paymentDate?.toDate?.() || (paymentDate?.seconds ? new Date(paymentDate.seconds * 1000) : new Date(paymentDate));
                 const key = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -107,7 +121,7 @@ export function useSalesActions({ orders, parts, prebuiltSystems }: UseSalesActi
             }));
 
             exportSalesAnalyticsToExcel({
-                orders: orders || [],
+                orders: exportOrders || [],
                 parts: parts || [],
                 prebuilts: prebuiltSystems || [],
                 revenueData,

@@ -94,13 +94,13 @@ Out of scope: database replacement, payment-provider redesign, general UI redesi
 
 **Interfaces:** `listOrderPage({ idToken, filter, cursor?, pageSize: 50 })` returns serialized orders, `nextCursor`, and `hasMore`. Cursor uses createdAt plus document ID and is validated/bound to the filter. `getOrderCounts({ idToken })` returns stage counts, pending count and `asOf`, independent of loaded pages.
 
-- [ ] Add more than 100 mixed-stage orders, archived records, legacy statuses and identical timestamps. Assert totals match the complete fixture and never change merely because another page was loaded.
-- [ ] Use server count aggregations over indexed normalized fields rather than fetching all documents or creating a single hot counter document. Preserve existing stage semantics. Return a visible loading/error state; never replace failed counts with zero.
-- [ ] Refresh counts after successful staff mutations and every 30 seconds while the dashboard is visible. Expose `asOf` and verify changes from another staff session appear within that refresh interval.
-- [ ] Replace increasing listener limits with cursor pages. Filter active queues in the database so old unfinished orders remain discoverable. Keep only the newest visible page live; fetch older pages on demand, merge by document ID, and use existing detail reads for fresh action state.
-- [ ] Test insertion/status change/archive during pagination, filter resets, stale cursors, unauthorized access and sign-out cleanup. State clearly that older history pages are snapshots; explicit refresh resets them.
-- [ ] Audit sales charts, exports, search, badges and other consumers of `orders`; migrate any intended whole-business calculation to its own aggregate/export query so it cannot silently use a 50-record page. Preserve scoped search semantics or move global filters server-side.
-- [ ] Run query integration tests, relevant sales-export/navigation Playwright tests, typecheck/lint; commit `fix: decouple order totals from paginated history`.
+- [x] Add more than 100 mixed-stage orders, archived records, legacy statuses and identical timestamps. Assert totals match the complete fixture and never change merely because another page was loaded.
+- [x] Use server count aggregations over indexed normalized fields rather than fetching all documents or creating a single hot counter document. Preserve existing stage semantics. Return a visible loading/error state; never replace failed counts with zero.
+- [x] Refresh counts after successful staff mutations and every 30 seconds while the dashboard is visible. Expose `asOf` and verify changes from another staff session appear within that refresh interval.
+- [x] Replace increasing listener limits with cursor pages. Filter active queues in the database so old unfinished orders remain discoverable. Keep only the newest visible page live; fetch older pages on demand, merge by document ID, and use existing detail reads for fresh action state.
+- [x] Test insertion/status change/archive during pagination, filter resets, stale cursors, unauthorized access and sign-out cleanup. State clearly that older history pages are snapshots; explicit refresh resets them.
+- [x] Audit sales charts, exports, search, badges and other consumers of `orders`; migrate any intended whole-business calculation to its own aggregate/export query so it cannot silently use a 50-record page. Preserve scoped search semantics or move global filters server-side.
+- [x] Run query integration tests, relevant sales-export/navigation Playwright tests, typecheck/lint; commit `fix: decouple order totals from paginated history`.
 
 ## Phase 5 — Bound builder delivery without truncating recommendations
 
