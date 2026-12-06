@@ -29,25 +29,25 @@ export interface CheckoutShippingMethodOption {
 
 export const SHIPPING_METHODS: CheckoutShippingMethodOption[] = [
   {
-    id: "standard_courier",
-    title: "Standard Nationwide Insured Courier",
-    courier: "LBC Express / J&T",
-    eta: "3–5 Business Days",
-    fee: 250,
+    id: "store_pickup",
+    title: "In-Store Pickup",
+    courier: "Cubao, QC (35G Liberty Ave)",
+    eta: "Ready in 2–4 Hours",
+    fee: 0,
   },
   {
     id: "sameday_express",
-    title: "Same-Day Metro Manila Express",
+    title: "Same-Day Express",
     courier: "Grab / Lalamove / Transportify",
     eta: "Same Day (Before 8 PM)",
     fee: 550,
   },
   {
-    id: "store_pickup",
-    title: "In-Store Branch Pickup",
-    courier: "Cubao, QC (35G Liberty Ave)",
-    eta: "Ready in 2–4 Hours",
-    fee: 0,
+    id: "standard_courier",
+    title: "Standard Nationwide",
+    courier: "LBC Express / J&T",
+    eta: "3–5 Business Days",
+    fee: 250,
   },
 ];
 
@@ -64,7 +64,9 @@ export const PH_REGIONS = [
 
 export interface PendingReceiptSnapshot {
   items: EcommerceCartItem[];
+  checkoutSource?: "cart" | "buy_now";
   shippingMethod: ShippingMethodId;
+  prebuiltShippingMethod?: "store_pickup" | "standard_courier";
   courierName: string;
   estimatedDelivery: string;
   shippingAddress: ShippingAddress;
@@ -82,13 +84,17 @@ export function mapPaymentStatusLabel(
   status: PaymentStatus,
   method: PaymentMethod
 ):
+  | "Paid (QR Ph)"
   | "Paid (GCash)"
+  | "Paid (Maya)"
   | "Paid (PayMongo)"
   | "Payment Pending"
   | "Payment Failed"
   | "Payment Cancelled"
   | "Unpaid (Pay on Delivery)" {
   if (status === "paid") {
+    if (method === "qrph_simulated") return "Paid (QR Ph)";
+    if (method === "maya_simulated") return "Paid (Maya)";
     return method === "paymongo_simulated"
       ? "Paid (PayMongo)"
       : "Paid (GCash)";

@@ -196,6 +196,7 @@ export type Order = {
   stockRestoredAt?: unknown;
   paymentHistory?: OrderPaymentEvent[];
   shippingMethod?: ShippingMethod;
+  prebuiltShippingMethod?: ShippingMethod;
   shippingAddress?: OrderShippingAddress;
   includeCrateProtection?: boolean;
   isArchived?: boolean;
@@ -395,7 +396,9 @@ export type SavedAddress = {
 
 export type PaymentMethod =
   | 'cod'
+  | 'qrph_simulated'
   | 'gcash_simulated'
+  | 'maya_simulated'
   | 'paymongo_simulated'
   | 'card_simulated';
 

@@ -57,6 +57,7 @@ export function PrebuiltActionCard({
         requireAuth(() => {
             addToCart({
                 id: `prebuilt-${systemId}`,
+                productId: systemId,
                 kind: "prebuilt",
                 name: systemName,
                 price,
@@ -64,7 +65,7 @@ export function PrebuiltActionCard({
                 imageUrl,
                 components: componentList,
                 includeAssembly: true,
-            }, true);
+            });
         });
     };
 
@@ -73,6 +74,7 @@ export function PrebuiltActionCard({
         requireAuth(() => {
             buyNow({
                 id: `prebuilt-${systemId}`,
+                productId: systemId,
                 kind: "prebuilt",
                 name: systemName,
                 price,

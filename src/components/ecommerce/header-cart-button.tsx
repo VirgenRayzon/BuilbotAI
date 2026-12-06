@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { ActionIcon, Indicator, Tooltip } from "@mantine/core";
 import { ShoppingCart } from "lucide-react";
 import { useSiteSettings } from "@/context/site-settings-context";
@@ -8,7 +9,7 @@ import { useEcommerce } from "@/context/ecommerce-context";
 
 export function HeaderCartButton() {
   const { isEcommerceMode } = useSiteSettings();
-  const { cartCount, setIsCartOpen } = useEcommerce();
+  const { cartCount } = useEcommerce();
 
   if (!isEcommerceMode) return null;
 
@@ -27,11 +28,12 @@ export function HeaderCartButton() {
           }}
         >
           <ActionIcon
+            component={Link}
+            href="/cart"
             variant="subtle"
             color="cyan"
             size="lg"
             radius="md"
-            onClick={() => setIsCartOpen(true)}
             aria-label={`Open shopping cart (${cartCount} items)`}
             className="border border-cyan-500/20 bg-cyan-500/5 hover:bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 transition-all"
           >

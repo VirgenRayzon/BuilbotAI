@@ -13,19 +13,21 @@ import { useUserProfile } from "@/context/user-profile";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { formatCurrency } from "@/lib/utils";
 import {
-  PAYMENT_METHODS_LIST,
+  CHECKOUT_PAYMENT_METHODS,
+  PAYMENT_METHOD_REGISTRY,
   SUPPORTED_VOUCHERS,
   calculateAuthoritativeOrderTotals,
   cartSupportsCrateProtection,
+  isPrebuiltLineItem,
+  normalizePrebuiltShippingMethod,
 } from "@/lib/payment-methods";
 import type { PaymentMethod, PaymentStatus, SavedAddress } from "@/lib/types";
 import {
   createCheckoutOrder,
   switchOrderPaymentToCod,
-  verifyAndSyncPaymongoOrder,
 } from "@/app/checkout-actions";
 import type { SimulatedGcashModalOrderInfo } from "@/components/ecommerce/simulated-gcash-modal";
-import type { SimulatedPaymongoModalOrderInfo } from "@/components/ecommerce/paymongo-checkout-modal";
+import type { QrPhModalOrderInfo } from "@/components/ecommerce/qrph-checkout-modal";
 import { useToast } from "@/hooks/use-toast";
 import {
   NETCODEX_STORE_LOCATION,
@@ -78,36 +80,51 @@ export function useCheckoutController() {
   const router = useRouter();
   const {
     cart,
+    selectedCartItems,
+    buyNowItem,
+    clearBuyNowItem,
+    appliedVoucherCode,
+    setAppliedVoucherCode,
     activeReceiptOrder,
     setActiveReceiptOrder,
     placeMockOrder,
-    setIsCartOpen,
+    removeFromCart,
   } = useEcommerce();
 
   const [retryOrder, setRetryOrder] = useState<MockEcommerceOrder | null>(null);
+  const [retryVoucherCode, setRetryVoucherCode] = useState<string | null>(null);
   const [shippingMethod, setShippingMethod] =
     useState<ShippingMethodId>("store_pickup");
+  const [prebuiltShippingMethod, setPrebuiltShippingMethod] = useState<
+    "store_pickup" | "standard_courier"
+  >("store_pickup");
   const [includeCrateProtection, setIncludeCrateProtection] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cod");
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>("qrph_simulated");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [pendingGcashOrder, setPendingGcashOrder] =
+  const [pendingQrPhOrder, setPendingQrPhOrder] =
+    useState<QrPhModalOrderInfo | null>(null);
+  const [pendingWalletOrder, setPendingWalletOrder] =
     useState<SimulatedGcashModalOrderInfo | null>(null);
-  const [pendingPaymongoOrder, setPendingPaymongoOrder] =
-    useState<SimulatedPaymongoModalOrderInfo | null>(null);
   const [pendingReceiptSnapshot, setPendingReceiptSnapshot] =
     useState<PendingReceiptSnapshot | null>(null);
   const operationIdRef = useRef<string | null>(null);
-  const handledPaymongoReturnRef = useRef<string | null>(null);
 
   const [voucherInput, setVoucherInput] = useState("");
-  const [appliedVoucher, setAppliedVoucher] = useState<string | null>(null);
+  const appliedVoucher = retryOrder ? retryVoucherCode : appliedVoucherCode;
+  const setAppliedVoucher = (code: string | null) => {
+    if (retryOrder) return;
+    setAppliedVoucherCode(code);
+  };
 
   const [address, setAddress] = useState<ShippingAddress>(() =>
     createFallbackShippingAddress(profile, authUser)
   );
 
-  const [selectedAddressId, setSelectedAddressId] = useState<string | "custom">("auto");
+  const [selectedAddressId, setSelectedAddressId] = useState<string | "custom">(
+    "auto"
+  );
   const [saveAddressToBook, setSaveAddressToBook] = useState(false);
   const lastAddressUidRef = useRef<string | undefined>(authUser?.uid);
 
@@ -145,7 +162,9 @@ export function useCheckoutController() {
       return;
     }
 
-    const storedRetryOrder = sessionStorage.getItem("buildbot_checkout_retry_order");
+    const storedRetryOrder = sessionStorage.getItem(
+      "buildbot_checkout_retry_order"
+    );
     if (!storedRetryOrder) return;
 
     try {
@@ -154,7 +173,9 @@ export function useCheckoutController() {
         !parsed.id ||
         !Array.isArray(parsed.items) ||
         !parsed.shippingAddress ||
-        (parsed.paymentMethod !== "gcash_simulated" &&
+        (parsed.paymentMethod !== "qrph_simulated" &&
+          parsed.paymentMethod !== "gcash_simulated" &&
+          parsed.paymentMethod !== "maya_simulated" &&
           parsed.paymentMethod !== "paymongo_simulated")
       ) {
         throw new Error("Invalid retry order");
@@ -162,16 +183,27 @@ export function useCheckoutController() {
 
       setRetryOrder(parsed);
       setShippingMethod(parsed.shippingMethod);
+      setPrebuiltShippingMethod(
+        normalizePrebuiltShippingMethod(
+          parsed.prebuiltShippingMethod || parsed.shippingMethod
+        ) as "store_pickup" | "standard_courier"
+      );
       setIncludeCrateProtection(parsed.includeCrateProtection);
-      setPaymentMethod(parsed.paymentMethod);
+      setPaymentMethod(
+        parsed.paymentMethod === "paymongo_simulated"
+          ? "qrph_simulated"
+          : parsed.paymentMethod
+      );
       setAddress(parsed.shippingAddress);
       setSelectedAddressId("custom");
       setSaveAddressToBook(false);
       setVoucherInput(parsed.voucherCode || "");
-      setAppliedVoucher(parsed.voucherCode || null);
+      setRetryVoucherCode(parsed.voucherCode || null);
     } catch {
       sessionStorage.removeItem("buildbot_checkout_retry_order");
-      setCheckoutError("This payment retry could not be restored. Please return to To Pay and try again.");
+      setCheckoutError(
+        "This payment retry could not be restored. Please return to To Pay and try again."
+      );
     }
   }, []);
 
@@ -199,7 +231,14 @@ export function useCheckoutController() {
         });
       }
     }
-  }, [addressBookLoading, savedAddresses, defaultAddress, selectedAddressId, profile, authUser]);
+  }, [
+    addressBookLoading,
+    savedAddresses,
+    defaultAddress,
+    selectedAddressId,
+    profile,
+    authUser,
+  ]);
 
   const handleSelectSavedAddress = (saved: SavedAddress) => {
     setSelectedAddressId(saved.id);
@@ -228,73 +267,74 @@ export function useCheckoutController() {
     if (defaultOrFirst) handleSelectSavedAddress(defaultOrFirst);
   };
 
-  useEffect(() => {
-    if (typeof window === "undefined" || !authUser) return;
-    const params = new URLSearchParams(window.location.search);
-    const paymongoOrderId = params.get("paymongoOrderId");
-    const paymongoResult = params.get("paymongoResult") as
-      | "success"
-      | "cancelled"
-      | null;
-    if (!paymongoOrderId) return;
-    const returnKey = `${paymongoOrderId}_${paymongoResult || ""}`;
-    if (handledPaymongoReturnRef.current === returnKey) return;
-    handledPaymongoReturnRef.current = returnKey;
+  const checkoutSourceItems = useMemo(
+    () => (buyNowItem ? [buyNowItem] : selectedCartItems),
+    [buyNowItem, selectedCartItems]
+  );
 
-    (async () => {
-      try {
-        const idToken = await authUser.getIdToken();
-        const res = await verifyAndSyncPaymongoOrder({
-          orderId: paymongoOrderId,
-          idToken,
-          redirectHint: paymongoResult || undefined,
-        });
-        if (res.success && res.paymentStatus === "paid") {
-          toast({
-            title: "PayMongo Payment Verified!",
-            description: `Order ${res.orderNumber} is now marked as Paid (Ref: ${res.paymentReference}).`,
-          });
-        } else if (res.paymentStatus === "cancelled") {
-          toast({
-            title: "PayMongo Checkout Cancelled",
-            description: `Order ${res.orderNumber} remains reserved. You can retry PayMongo or switch to COD in Order History.`,
-          });
-        }
-      } catch {
-      }
-    })();
-  }, [authUser, toast]);
+  const displayItems = useMemo(
+    () => (retryOrder ? retryOrder.items : checkoutSourceItems),
+    [retryOrder, checkoutSourceItems]
+  );
+
+  const nonPrebuiltItems = useMemo(
+    () => displayItems.filter((item) => !isPrebuiltLineItem(item)),
+    [displayItems]
+  );
+
+  const prebuiltItems = useMemo(
+    () => displayItems.filter((item) => isPrebuiltLineItem(item)),
+    [displayItems]
+  );
+
+  const hasPartsPackage = nonPrebuiltItems.length > 0;
+  const hasPrebuiltPackage = prebuiltItems.length > 0;
+  const isSplitPackages = hasPartsPackage && hasPrebuiltPackage;
+
+  const effectivePrimaryShipping: ShippingMethodId = hasPartsPackage
+    ? shippingMethod
+    : prebuiltShippingMethod;
+
+  const effectivePrebuiltShipping: "store_pickup" | "standard_courier" | undefined =
+    isSplitPackages ? prebuiltShippingMethod : undefined;
+
+  const requiresDeliveryAddress =
+    (hasPartsPackage && shippingMethod !== "store_pickup") ||
+    (hasPrebuiltPackage && prebuiltShippingMethod !== "store_pickup");
 
   const selectedShippingObj = useMemo(
     () =>
-      SHIPPING_METHODS.find((m) => m.id === shippingMethod) ||
+      SHIPPING_METHODS.find((m) => m.id === effectivePrimaryShipping) ||
       SHIPPING_METHODS[0],
-    [shippingMethod]
+    [effectivePrimaryShipping]
   );
 
-  const selectedPaymentDef = useMemo(
-    () =>
-      PAYMENT_METHODS_LIST.find((p) => p.id === paymentMethod) ||
-      PAYMENT_METHODS_LIST[0],
-    [paymentMethod]
-  );
-
-  const enabledPaymentMethods = useMemo(
-    () => PAYMENT_METHODS_LIST.filter((pm) => pm.enabled),
-    []
-  );
+  const handleSelectPrebuiltShippingMethod = (method: ShippingMethodId) => {
+    setPrebuiltShippingMethod(
+      method === "standard_courier" ? "standard_courier" : "store_pickup"
+    );
+  };
 
   const hasBuildForCrateProtection = useMemo(
     () =>
       cartSupportsCrateProtection(
-        cart.map((item) => ({
+        displayItems.map((item) => ({
           price: item.price,
           quantity: item.quantity,
           kind: item.kind,
         }))
       ),
-    [cart]
+    [displayItems]
   );
+
+  const crateProtectionAvailable = useMemo(() => {
+    const customBuildUsesCourier =
+      nonPrebuiltItems.some((item) => item.kind === "custom-build") &&
+      shippingMethod !== "store_pickup";
+    const prebuiltUsesCourier =
+      hasPrebuiltPackage && prebuiltShippingMethod !== "store_pickup";
+    return customBuildUsesCourier || prebuiltUsesCourier;
+  }, [nonPrebuiltItems, shippingMethod, hasPrebuiltPackage, prebuiltShippingMethod]);
 
   useEffect(() => {
     if (!hasBuildForCrateProtection) {
@@ -302,43 +342,57 @@ export function useCheckoutController() {
     }
   }, [hasBuildForCrateProtection]);
 
-  const pricing = useMemo(
-    () =>
-      calculateAuthoritativeOrderTotals({
-        items: cart.map((i) => ({
-          price: i.price,
-          quantity: i.quantity,
-          kind: i.kind,
-        })),
-        shippingMethod,
-        includeCrateProtection:
-          shippingMethod !== "store_pickup" &&
-          hasBuildForCrateProtection &&
-          includeCrateProtection,
-        voucherCode: appliedVoucher,
-      }),
-    [
-      cart,
-      shippingMethod,
-      hasBuildForCrateProtection,
-      includeCrateProtection,
-      appliedVoucher,
-    ]
-  );
+  const pricing = useMemo(() => {
+    if (retryOrder) {
+      return {
+        subtotal: retryOrder.subtotal,
+        shippingFee: retryOrder.shippingFee,
+        package1ShippingFee: retryOrder.shippingFee,
+        package2ShippingFee: 0,
+        protectionFee: retryOrder.protectionFee,
+        discountAmount: retryOrder.discountAmount,
+        appliedVoucherCode: retryOrder.voucherCode || null,
+        vatIncludedAmount: retryOrder.vatAmount,
+        totalPrice: retryOrder.total,
+      };
+    }
+
+    return calculateAuthoritativeOrderTotals({
+      items: checkoutSourceItems.map((i) => ({
+        price: i.price,
+        quantity: i.quantity,
+        kind: i.kind,
+      })),
+      shippingMethod: effectivePrimaryShipping,
+      prebuiltShippingMethod: effectivePrebuiltShipping,
+      includeCrateProtection: crateProtectionAvailable && includeCrateProtection,
+      voucherCode: appliedVoucher,
+    });
+  }, [
+    retryOrder,
+    checkoutSourceItems,
+    effectivePrimaryShipping,
+    effectivePrebuiltShipping,
+    crateProtectionAvailable,
+    includeCrateProtection,
+    appliedVoucher,
+  ]);
 
   const totalItemCount = useMemo(
-    () => cart.reduce((sum, item) => sum + item.quantity, 0),
-    [cart]
+    () => displayItems.reduce((sum, item) => sum + item.quantity, 0),
+    [displayItems]
   );
 
   const handleApplyVoucher = () => {
+    if (retryOrder) return;
     const code = voucherInput.trim().toUpperCase();
     if (!code) return;
     const matched = SUPPORTED_VOUCHERS[code];
     if (!matched) {
       toast({
         title: "Invalid Voucher Code",
-        description: "Try BUILDBOT1000 (min ₱20,000) or STUDENT500 (min ₱10,000).",
+        description:
+          "Try BUILDBOT1000 (min ₱20,000) or STUDENT500 (min ₱10,000).",
         variant: "destructive",
       });
       return;
@@ -360,7 +414,7 @@ export function useCheckoutController() {
   };
 
   const resolvedOrderAddress: ShippingAddress = useMemo(() => {
-    if (shippingMethod === "store_pickup") {
+    if (!requiresDeliveryAddress) {
       return {
         fullName: address.fullName,
         phone: address.phone,
@@ -374,21 +428,43 @@ export function useCheckoutController() {
       };
     }
     return address;
-  }, [shippingMethod, address]);
+  }, [requiresDeliveryAddress, address]);
 
   const handleSelectPaymentMethod = (methodId: PaymentMethod) => {
     setPaymentMethod(methodId);
     operationIdRef.current = null;
   };
 
+  const dispatchPaymentModal = (
+    method: PaymentMethod,
+    orderInfo: {
+      orderId: string;
+      orderNumber: string;
+      totalPrice: number;
+      paymentReference?: string | null;
+      itemCount: number;
+    }
+  ) => {
+    if (method === "qrph_simulated") {
+      setPendingQrPhOrder(orderInfo);
+      return;
+    }
+    setPendingWalletOrder({
+      ...orderInfo,
+      paymentMethod:
+        method === "maya_simulated" ? "maya_simulated" : "gcash_simulated",
+    });
+  };
+
   const handleConfirmOrder = async () => {
-    if (cart.length === 0 || isSubmitting) return;
+    if (displayItems.length === 0 || isSubmitting) return;
     setCheckoutError(null);
 
     if (!authUser) {
       toast({
         title: "Sign In Required",
-        description: "Please sign in with your customer account to place an order.",
+        description:
+          "Please sign in with your customer account to place an order.",
         variant: "destructive",
       });
       router.push("/signin?returnTo=/checkout");
@@ -398,8 +474,15 @@ export function useCheckoutController() {
     setIsSubmitting(true);
     try {
       if (retryOrder) {
+        const activeRetryMethod: PaymentMethod =
+          paymentMethod === "qrph_simulated" ||
+          paymentMethod === "maya_simulated" ||
+          paymentMethod === "gcash_simulated"
+            ? paymentMethod
+            : "qrph_simulated";
+
         const retrySnapshot: PendingReceiptSnapshot = {
-          items: [...cart],
+          items: [...retryOrder.items],
           shippingMethod: retryOrder.shippingMethod,
           courierName: retryOrder.courierName,
           estimatedDelivery: retryOrder.estimatedDelivery,
@@ -415,26 +498,24 @@ export function useCheckoutController() {
         };
 
         setPendingReceiptSnapshot(retrySnapshot);
-        const paymentOrder = {
+        dispatchPaymentModal(activeRetryMethod, {
           orderId: retryOrder.firestoreOrderId || retryOrder.id,
           orderNumber: retryOrder.orderNumber,
           totalPrice: retryOrder.total,
           paymentReference: retryOrder.paymentReference,
-          itemCount: retryOrder.items.reduce((sum, item) => sum + item.quantity, 0),
-        };
-
-        if (retryOrder.paymentMethod === "paymongo_simulated") {
-          setPendingPaymongoOrder(paymentOrder);
-        } else {
-          setPendingGcashOrder(paymentOrder);
-        }
+          itemCount: retryOrder.items.reduce(
+            (sum, item) => sum + item.quantity,
+            0
+          ),
+        });
         return;
       }
 
       const idToken = await authUser.getIdToken();
       operationIdRef.current ??= crypto.randomUUID();
 
-      const cartSnapshot = [...cart];
+      const cartSnapshot = [...checkoutSourceItems];
+      const checkoutSource: "cart" | "buy_now" = buyNowItem ? "buy_now" : "cart";
       const result = await createCheckoutOrder({
         idToken,
         operationId: operationIdRef.current,
@@ -451,19 +532,19 @@ export function useCheckoutController() {
           components: item.components,
         })),
         paymentMethod,
-        shippingMethod,
+        shippingMethod: effectivePrimaryShipping,
+        prebuiltShippingMethod: effectivePrebuiltShipping,
         shippingAddress: resolvedOrderAddress,
         includeCrateProtection:
-          shippingMethod !== "store_pickup" &&
-          hasBuildForCrateProtection &&
-          includeCrateProtection,
+          crateProtectionAvailable && includeCrateProtection,
         voucherCode: appliedVoucher,
       });
 
       if (!result.success || !result.orderId) {
         operationIdRef.current = null;
         setCheckoutError(
-          result.error || "Could not complete checkout. Please check item stock."
+          result.error ||
+            "Could not complete checkout. Please check item stock."
         );
         toast({
           title: "Checkout Error",
@@ -473,7 +554,7 @@ export function useCheckoutController() {
         return;
       }
 
-      if (saveAddressToBook && shippingMethod !== "store_pickup") {
+      if (saveAddressToBook && requiresDeliveryAddress) {
         addAddress({
           label: "Home",
           fullName: address.fullName,
@@ -493,7 +574,9 @@ export function useCheckoutController() {
 
       const snapshotData: PendingReceiptSnapshot = {
         items: cartSnapshot,
-        shippingMethod,
+        checkoutSource,
+        shippingMethod: effectivePrimaryShipping,
+        prebuiltShippingMethod: effectivePrebuiltShipping,
         courierName: selectedShippingObj.courier,
         estimatedDelivery: selectedShippingObj.eta,
         shippingAddress: resolvedOrderAddress,
@@ -508,52 +591,14 @@ export function useCheckoutController() {
       };
 
       operationIdRef.current = null;
-
-      if (paymentMethod === "gcash_simulated") {
-        setPendingReceiptSnapshot(snapshotData);
-        setPendingGcashOrder({
-          orderId: result.orderId,
-          orderNumber: result.orderNumber || result.orderId.slice(0, 8),
-          totalPrice: snapshotData.total,
-          paymentReference: result.paymentReference,
-          itemCount: cartSnapshot.reduce((s, i) => s + i.quantity, 0),
-        });
-        return;
-      }
-
-      if (paymentMethod === "paymongo_simulated") {
-        setPendingReceiptSnapshot(snapshotData);
-        setPendingPaymongoOrder({
-          orderId: result.orderId,
-          orderNumber: result.orderNumber || result.orderId.slice(0, 8),
-          totalPrice: snapshotData.total,
-          paymentReference: result.paymentReference,
-          itemCount: cartSnapshot.reduce((s, i) => s + i.quantity, 0),
-          paymongoCheckoutSessionId: result.paymongoCheckoutSessionId,
-          paymongoCheckoutUrl: result.paymongoCheckoutUrl,
-          paymongoMode: result.paymongoMode,
-        });
-        return;
-      }
-
-      placeMockOrder({
-        id: result.orderId,
-        firestoreOrderId: result.orderId,
-        orderNumber: result.orderNumber,
+      setPendingReceiptSnapshot(snapshotData);
+      dispatchPaymentModal(paymentMethod, {
+        orderId: result.orderId,
+        orderNumber: result.orderNumber || result.orderId.slice(0, 8),
+        totalPrice: snapshotData.total,
         paymentReference: result.paymentReference,
-        ...snapshotData,
-        paymentMethod: "cod",
-        paymentLabel: selectedPaymentDef.label,
-        paymentStatus: "Unpaid (Pay on Delivery)",
-        fulfillmentStage: "order_placed",
+        itemCount: cartSnapshot.reduce((s, i) => s + i.quantity, 0),
       });
-
-      toast({
-        title: `Order ${result.orderNumber} Placed!`,
-        description:
-          "Your Cash on Delivery order has been recorded and stock has been reserved.",
-      });
-      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err: unknown) {
       operationIdRef.current = null;
       const msg =
@@ -565,7 +610,7 @@ export function useCheckoutController() {
   };
 
   const resolveModalOrderOutcome = (
-    method: "gcash_simulated" | "paymongo_simulated",
+    method: "qrph_simulated" | "gcash_simulated" | "maya_simulated",
     outcomeResult: {
       outcome: "success" | "failed" | "cancelled";
       paymentStatus: PaymentStatus;
@@ -573,11 +618,14 @@ export function useCheckoutController() {
     }
   ) => {
     const activePending =
-      method === "gcash_simulated" ? pendingGcashOrder : pendingPaymongoOrder;
+      method === "qrph_simulated" ? pendingQrPhOrder : pendingWalletOrder;
     if (!activePending) return;
 
-    const paymentLabel = method === "gcash_simulated" ? "GCash" : "PayMongo";
-    const statusLabel = mapPaymentStatusLabel(outcomeResult.paymentStatus, method);
+    const paymentLabel = PAYMENT_METHOD_REGISTRY[method].shortLabel;
+    const statusLabel = mapPaymentStatusLabel(
+      outcomeResult.paymentStatus,
+      method
+    );
 
     if (pendingReceiptSnapshot) {
       placeMockOrder({
@@ -607,10 +655,10 @@ export function useCheckoutController() {
       });
     }
 
-    if (method === "gcash_simulated") {
-      setPendingGcashOrder(null);
+    if (method === "qrph_simulated") {
+      setPendingQrPhOrder(null);
     } else {
-      setPendingPaymongoOrder(null);
+      setPendingWalletOrder(null);
     }
     sessionStorage.removeItem("buildbot_checkout_retry_order");
     setRetryOrder(null);
@@ -626,11 +674,13 @@ export function useCheckoutController() {
       paymentReference: activeReceiptOrder.paymentReference,
       itemCount: activeReceiptOrder.items.reduce((s, i) => s + i.quantity, 0),
     };
-    if (activeReceiptOrder.paymentMethod === "paymongo_simulated") {
-      setPendingPaymongoOrder(orderInfo);
-    } else {
-      setPendingGcashOrder(orderInfo);
-    }
+    const method: PaymentMethod =
+      activeReceiptOrder.paymentMethod === "gcash_simulated" ||
+      activeReceiptOrder.paymentMethod === "maya_simulated" ||
+      activeReceiptOrder.paymentMethod === "qrph_simulated"
+        ? activeReceiptOrder.paymentMethod
+        : "qrph_simulated";
+    dispatchPaymentModal(method, orderInfo);
   };
 
   const handleSwitchActiveReceiptToCod = async () => {
@@ -666,7 +716,9 @@ export function useCheckoutController() {
       toast({
         title: "Error",
         description:
-          err instanceof Error ? err.message : "Failed to switch payment method.",
+          err instanceof Error
+            ? err.message
+            : "Failed to switch payment method.",
         variant: "destructive",
       });
     } finally {
@@ -674,29 +726,48 @@ export function useCheckoutController() {
     }
   };
 
+  const handleRemoveCheckoutItem = (id: string) => {
+    if (buyNowItem && buyNowItem.id === id) {
+      clearBuyNowItem();
+      return;
+    }
+    removeFromCart(id);
+  };
+
   return {
     router,
     authUser,
     shouldCorruptImages,
     cart,
+    displayItems,
+    nonPrebuiltItems,
+    prebuiltItems,
+    hasPartsPackage,
+    hasPrebuiltPackage,
+    isSplitPackages,
+    requiresDeliveryAddress,
+    isRetryMode: Boolean(retryOrder),
+    removeFromCart: handleRemoveCheckoutItem,
     totalItemCount,
     activeReceiptOrder,
     setActiveReceiptOrder,
-    setIsCartOpen,
     shippingMethod,
     setShippingMethod,
+    prebuiltShippingMethod,
+    handleSelectPrebuiltShippingMethod,
     includeCrateProtection,
     setIncludeCrateProtection,
     hasBuildForCrateProtection,
+    crateProtectionAvailable,
     paymentMethod,
     handleSelectPaymentMethod,
-    enabledPaymentMethods,
+    enabledPaymentMethods: CHECKOUT_PAYMENT_METHODS,
     isSubmitting,
     checkoutError,
-    pendingGcashOrder,
-    setPendingGcashOrder,
-    pendingPaymongoOrder,
-    setPendingPaymongoOrder,
+    pendingQrPhOrder,
+    setPendingQrPhOrder,
+    pendingWalletOrder,
+    setPendingWalletOrder,
     voucherInput,
     setVoucherInput,
     appliedVoucher,
@@ -718,4 +789,3 @@ export function useCheckoutController() {
     handleSwitchActiveReceiptToCod,
   };
 }
-

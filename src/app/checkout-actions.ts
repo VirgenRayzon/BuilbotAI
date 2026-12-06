@@ -125,7 +125,9 @@ const createCheckoutOrderSchema = z.object({
   cartItems: z.array(cartItemSchema).min(1).max(50),
   paymentMethod: z.enum([
     "cod",
+    "qrph_simulated",
     "gcash_simulated",
+    "maya_simulated",
     "paymongo_simulated",
     "card_simulated",
   ]),
@@ -134,6 +136,9 @@ const createCheckoutOrderSchema = z.object({
     "sameday_express",
     "store_pickup",
   ]),
+  prebuiltShippingMethod: z
+    .enum(["standard_courier", "store_pickup"])
+    .optional(),
   shippingAddress: shippingAddressSchema,
   includeCrateProtection: z.boolean().optional(),
   voucherCode: z.string().max(64).nullable().optional(),
@@ -146,6 +151,9 @@ const resolveSimulatedPaymentSchema = z.object({
   operationId: z.string().max(128).optional(),
   paymentChannel: z.string().max(64).optional(),
   paymentId: z.string().max(128).optional(),
+  paymentMethod: z
+    .enum(["qrph_simulated", "gcash_simulated", "maya_simulated"])
+    .optional(),
 });
 
 const createPaymongoSessionSchema = z.object({
@@ -209,6 +217,7 @@ const autoCancelExpiredSchema = z.object({
 export interface ProcessCheckoutOptions {
   paymentMethod?: PaymentMethod;
   shippingMethod?: ShippingMethod;
+  prebuiltShippingMethod?: "standard_courier" | "store_pickup";
   shippingAddress?: OrderShippingAddress;
   includeCrateProtection?: boolean;
   voucherCode?: string | null;
@@ -518,9 +527,40 @@ async function processCheckoutInternal(
         }
       }
 
+      const hasPrebuilt = authoritativeOrderItems.some(
+        (item) => item.buildType === "prebuilt"
+      );
+      const hasNonPrebuilt = authoritativeOrderItems.some(
+        (item) => item.buildType !== "prebuilt"
+      );
+
+      if (
+        hasPrebuilt &&
+        !hasNonPrebuilt &&
+        options?.shippingMethod === "sameday_express"
+      ) {
+        throw new Error(
+          "Same-Day Express delivery is not available for prebuilt systems."
+        );
+      }
+
+      const resolvedPrimaryShipping: ShippingMethod =
+        hasPrebuilt && !hasNonPrebuilt
+          ? options?.prebuiltShippingMethod ??
+            (options?.shippingMethod === "standard_courier"
+              ? "standard_courier"
+              : "store_pickup")
+          : options?.shippingMethod ?? "store_pickup";
+
+      const resolvedPrebuiltShipping: ShippingMethod | undefined =
+        hasPrebuilt && hasNonPrebuilt
+          ? options?.prebuiltShippingMethod ?? "store_pickup"
+          : undefined;
+
       const pricing = calculateAuthoritativeOrderTotals({
         items: authoritativeOrderItems,
-        shippingMethod: options?.shippingMethod ?? "store_pickup",
+        shippingMethod: resolvedPrimaryShipping,
+        prebuiltShippingMethod: resolvedPrebuiltShipping,
         includeCrateProtection: options?.includeCrateProtection ?? false,
         voucherCode: options?.voucherCode ?? null,
       });
@@ -576,7 +616,10 @@ async function processCheckoutInternal(
         lastPaymentError: null,
         holdExpiresAt,
         isSimulatedPayment: methodDef.isSimulated,
-        shippingMethod: options?.shippingMethod ?? "store_pickup",
+        shippingMethod: resolvedPrimaryShipping,
+        ...(resolvedPrebuiltShipping
+          ? { prebuiltShippingMethod: resolvedPrebuiltShipping }
+          : {}),
         ...(options?.shippingAddress
           ? { shippingAddress: options.shippingAddress }
           : {}),
@@ -650,17 +693,25 @@ async function processCheckoutInternal(
         .collection("notifications")
         .doc();
       const initialNotifTitle =
-        paymentMethod === "gcash_simulated"
-          ? "Order Placed — Complete GCash Payment"
-          : paymentMethod === "paymongo_simulated"
-            ? "Order Placed — Complete PayMongo Checkout"
-            : "Order Confirmed (Cash on Delivery)";
+        paymentMethod === "qrph_simulated"
+          ? "Order Placed — Complete QR Ph Payment"
+          : paymentMethod === "gcash_simulated"
+            ? "Order Placed — Complete GCash Payment"
+            : paymentMethod === "maya_simulated"
+              ? "Order Placed — Complete Maya Payment"
+              : paymentMethod === "paymongo_simulated"
+                ? "Order Placed — Complete PayMongo Checkout"
+                : "Order Confirmed (Cash on Delivery)";
       const initialNotifMessage =
-        paymentMethod === "gcash_simulated"
-          ? `Order ${orderNumber} is placed and awaiting your GCash payment within 1 hour.`
-          : paymentMethod === "paymongo_simulated"
-            ? `Order ${orderNumber} is placed and awaiting your PayMongo payment within 1 hour.`
-            : `Your order ${orderNumber} has been placed (${methodDef.shortLabel}) and is pending fulfillment.`;
+        paymentMethod === "qrph_simulated"
+          ? `Order ${orderNumber} is placed and awaiting your QR Ph payment within 1 hour.`
+          : paymentMethod === "gcash_simulated"
+            ? `Order ${orderNumber} is placed and awaiting your GCash payment within 1 hour.`
+            : paymentMethod === "maya_simulated"
+              ? `Order ${orderNumber} is placed and awaiting your Maya payment within 1 hour.`
+              : paymentMethod === "paymongo_simulated"
+                ? `Order ${orderNumber} is placed and awaiting your PayMongo payment within 1 hour.`
+                : `Your order ${orderNumber} has been placed (${methodDef.shortLabel}) and is pending fulfillment.`;
 
       transaction.set(notificationRef, {
         id: notificationRef.id,
@@ -833,6 +884,7 @@ export interface CreateCheckoutOrderInput {
   cartItems: CreateCheckoutOrderCartItemInput[];
   paymentMethod: PaymentMethod;
   shippingMethod: ShippingMethod;
+  prebuiltShippingMethod?: "standard_courier" | "store_pickup";
   shippingAddress: OrderShippingAddress;
   includeCrateProtection?: boolean;
   voucherCode?: string | null;
@@ -984,6 +1036,7 @@ export async function createCheckoutOrder(
       {
         paymentMethod: input.paymentMethod,
         shippingMethod: input.shippingMethod,
+        prebuiltShippingMethod: input.prebuiltShippingMethod,
         shippingAddress: input.shippingAddress,
         includeCrateProtection: input.includeCrateProtection,
         voucherCode: input.voucherCode,
@@ -1011,6 +1064,7 @@ export interface ResolveSimulatedPaymentInput {
   operationId?: string;
   paymentChannel?: string;
   paymentId?: string;
+  paymentMethod?: "qrph_simulated" | "gcash_simulated" | "maya_simulated";
 }
 
 export interface SimulatedPaymentResult {
@@ -1070,8 +1124,12 @@ async function resolvePaymentOutcome(
         );
       }
 
-      const paymentMethod: PaymentMethod =
+      const existingMethod: PaymentMethod =
         orderData.paymentMethod ?? "gcash_simulated";
+      const paymentMethod: PaymentMethod =
+        existingMethod === "paymongo_simulated" && input.paymentMethod
+          ? input.paymentMethod
+          : existingMethod;
       if (paymentMethod === "cod") {
         throw new Error(
           "Cash on Delivery orders do not use online payment checkout."
@@ -1117,11 +1175,19 @@ async function resolvePaymentOutcome(
       const now = admin.firestore.Timestamp.now();
       const nextAttempts = (Number(orderData.paymentAttempts) || 0) + 1;
       const paymentReference =
-        orderData.paymentReference ||
-        generateSimulatedPaymentReference(paymentMethod);
+        existingMethod === "paymongo_simulated" && paymentMethod !== "paymongo_simulated"
+          ? generateSimulatedPaymentReference(paymentMethod)
+          : orderData.paymentReference ||
+            generateSimulatedPaymentReference(paymentMethod);
 
       const gatewayName =
-        paymentMethod === "paymongo_simulated" ? "PayMongo" : "GCash";
+        paymentMethod === "qrph_simulated"
+          ? "QR Ph"
+          : paymentMethod === "maya_simulated"
+            ? "Maya"
+            : paymentMethod === "paymongo_simulated"
+              ? "PayMongo"
+              : "GCash";
       const channelSuffix = input.paymentChannel
         ? ` (${input.paymentChannel.toUpperCase()})`
         : "";

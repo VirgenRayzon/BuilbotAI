@@ -196,23 +196,24 @@ export function PrebuiltSystemCard({
               part.images?.[0] ||
               getEcommerceFallbackImage(cat, "part"),
           }));
-        addToCart(
-          {
-            id: `prebuilt-${system.id}`,
-            productId: system.productId,
-            kind: "prebuilt",
-            name: system.name,
-            price: system.price,
-            tier: system.tier,
-            imageUrl:
-              system.imageUrl ||
-              system.images?.[0] ||
-              getEcommerceFallbackImage(undefined, "prebuilt"),
-            components: componentsList,
-            includeAssembly: true,
-          },
-          true
-        );
+        const stockValues = Object.values(partsStock);
+        const minPrebuiltStock =
+          stockValues.length > 0 ? Math.min(...stockValues) : undefined;
+        addToCart({
+          id: `prebuilt-${system.id}`,
+          productId: system.productId || system.id,
+          kind: "prebuilt",
+          name: system.name,
+          price: system.price,
+          stock: minPrebuiltStock,
+          tier: system.tier,
+          imageUrl:
+            system.imageUrl ||
+            system.images?.[0] ||
+            getEcommerceFallbackImage(undefined, "prebuilt"),
+          components: componentsList,
+          includeAssembly: true,
+        });
         return;
       }
 

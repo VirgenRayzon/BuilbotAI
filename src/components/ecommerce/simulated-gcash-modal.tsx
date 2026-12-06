@@ -5,27 +5,19 @@ import {
   Alert,
   Badge,
   Button,
-  Divider,
   Group,
   Modal,
-  Paper,
   Stack,
   Text,
-  ThemeIcon,
   Title,
 } from "@mantine/core";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  FlaskConical,
-  ShieldCheck,
-  Smartphone,
-} from "lucide-react";
-import { formatCurrency } from "@/lib/utils";
+import { AlertTriangle, CheckCircle2, FlaskConical } from "lucide-react";
+import { cn, formatCurrency } from "@/lib/utils";
 import { resolveSimulatedPayment } from "@/app/checkout-actions";
 import type { PaymentStatus, SimulatedPaymentOutcome } from "@/lib/types";
 import { useUserProfile } from "@/context/user-profile";
 import { useToast } from "@/hooks/use-toast";
+import { PaymentModalOrderCard } from "./payment-modal-order-card";
 
 export interface SimulatedGcashModalOrderInfo {
   orderId: string;
@@ -33,12 +25,14 @@ export interface SimulatedGcashModalOrderInfo {
   totalPrice: number;
   paymentReference?: string | null;
   itemCount?: number;
+  paymentMethod?: "gcash_simulated" | "maya_simulated";
 }
 
 interface SimulatedGcashModalProps {
   opened: boolean;
   onClose: () => void;
   order: SimulatedGcashModalOrderInfo | null;
+  paymentMethod?: "gcash_simulated" | "maya_simulated";
   onOutcomeResolved?: (result: {
     outcome: SimulatedPaymentOutcome;
     paymentStatus: PaymentStatus;
@@ -51,6 +45,7 @@ export function SimulatedGcashModal({
   opened,
   onClose,
   order,
+  paymentMethod,
   onOutcomeResolved,
 }: SimulatedGcashModalProps) {
   const { authUser } = useUserProfile();
@@ -60,6 +55,15 @@ export function SimulatedGcashModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!order) return null;
+
+  const activeMethod =
+    paymentMethod || order.paymentMethod || "gcash_simulated";
+  const isMaya = activeMethod === "maya_simulated";
+  const brandName = isMaya ? "Maya" : "GCash";
+  const brandColor = isMaya ? "teal" : "blue";
+  const logoSrc = isMaya
+    ? "/images/payments/maya.png"
+    : "/images/payments/gcash.png";
 
   const handleSimulateOutcome = async (outcome: SimulatedPaymentOutcome) => {
     if (submittingOutcome) return;
@@ -78,29 +82,28 @@ export function SimulatedGcashModal({
         orderId: order.orderId,
         outcome,
         idToken,
+        paymentMethod: activeMethod,
       });
 
       if (!response.success || !response.paymentStatus) {
-        setErrorMessage(
-          response.error || "Could not process payment."
-        );
+        setErrorMessage(response.error || "Could not process payment.");
         return;
       }
 
       if (outcome === "success") {
         toast({
-          title: "GCash Payment Successful",
+          title: `${brandName} Payment Successful`,
           description: `Order ${order.orderNumber} is now marked as Paid (Ref: ${response.paymentReference}).`,
         });
       } else if (outcome === "failed") {
         toast({
-          title: "GCash Payment Failed",
+          title: `${brandName} Payment Failed`,
           description: `Order ${order.orderNumber} payment was marked as Failed. You can retry anytime from Order History.`,
           variant: "destructive",
         });
       } else {
         toast({
-          title: "GCash Payment Cancelled",
+          title: `${brandName} Payment Cancelled`,
           description: `Payment for Order ${order.orderNumber} was cancelled.`,
         });
       }
@@ -108,7 +111,8 @@ export function SimulatedGcashModal({
       onOutcomeResolved?.({
         outcome,
         paymentStatus: response.paymentStatus,
-        paymentReference: response.paymentReference ?? order.paymentReference ?? null,
+        paymentReference:
+          response.paymentReference ?? order.paymentReference ?? null,
         paidAt: response.paidAt ?? null,
       });
       onClose();
@@ -131,8 +135,8 @@ export function SimulatedGcashModal({
           void handleSimulateOutcome("failed");
         }
       }}
-      size={480}
-      radius="md"
+      size={440}
+      radius="lg"
       centered
       closeOnClickOutside={!submittingOutcome}
       closeOnEscape={!submittingOutcome}
@@ -140,29 +144,37 @@ export function SimulatedGcashModal({
       overlayProps={{ backgroundOpacity: 0.6, blur: 4 }}
       title={
         <Group gap="xs" wrap="nowrap">
-          <ThemeIcon size="md" radius="md" color="blue" variant="filled">
-            <Smartphone size={16} />
-          </ThemeIcon>
+          <div
+            className={cn(
+              "h-8 px-2.5 rounded-md border flex items-center justify-center shrink-0",
+              isMaya
+                ? "bg-slate-900 border-slate-800"
+                : "bg-white border-slate-200"
+            )}
+          >
+            <img
+              src={logoSrc}
+              alt={brandName}
+              className="h-4 w-auto object-contain"
+            />
+          </div>
           <div className="min-w-0">
             <Group gap={6} wrap="nowrap">
               <Title
                 order={4}
                 className="font-headline text-sm sm:text-base font-bold truncate"
               >
-                GCash Express Checkout
+                {brandName} Express Checkout
               </Title>
               <Badge
                 size="xs"
-                color="blue"
+                color={brandColor}
                 variant="light"
                 className="uppercase text-[9px] font-bold shrink-0"
               >
                 Test Gateway
               </Badge>
             </Group>
-            <Text size="11px" c="dimmed">
-              Fast &amp; Secure Mobile Wallet Checkout
-            </Text>
           </div>
         </Group>
       }
@@ -170,95 +182,41 @@ export function SimulatedGcashModal({
         content:
           "bg-white dark:bg-[#111722] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-slate-100 shadow-xl rounded-xl overflow-hidden",
         header:
-          "bg-blue-600/5 dark:bg-blue-950/20 border-b border-slate-200 dark:border-white/10 px-5 py-3.5",
-        body: "!p-5 !pt-5 space-y-4",
-        close: "text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors",
-      }}
-      styles={{
-        body: {
-          paddingTop: "20px",
-          paddingBottom: "20px",
-          paddingLeft: "20px",
-          paddingRight: "20px",
-        },
+          "bg-slate-50/70 dark:bg-white/[0.02] border-b border-slate-200 dark:border-white/10 p-3",
+        body: "!p-3",
+        close:
+          "text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors",
       }}
     >
-      <Stack gap="md">
+      <Stack gap="sm">
         <Alert
-          color="blue"
+          color={brandColor}
           variant="light"
           radius="md"
           icon={<FlaskConical size={16} />}
-          className="border border-blue-500/20 py-2.5 px-3 text-xs"
+          className="border border-slate-200 dark:border-white/10 py-2.5 px-3 text-xs"
         >
           <Text size="xs" className="leading-relaxed">
-            Complete your GCash payment confirmation. Choose an outcome to proceed with your order.
+            Complete your {brandName} payment confirmation to proceed with your
+            order.
           </Text>
         </Alert>
 
-        <Paper
-          withBorder
-          radius="md"
-          p="md"
-          className="bg-slate-50/70 dark:bg-white/[0.02] border-slate-200 dark:border-white/10 space-y-2.5"
-        >
-          <Group justify="space-between" align="center">
-            <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-              Merchant
-            </Text>
-            <Group gap={6}>
-              <ShieldCheck size={14} className="text-blue-500" />
-              <Text size="xs" fw={700}>
-                BuildbotAI / Netcodex Center
-              </Text>
-            </Group>
-          </Group>
+        <PaymentModalOrderCard
+          orderNumber={order.orderNumber}
+          paymentReference={order.paymentReference}
+          totalPrice={order.totalPrice}
+          itemCount={order.itemCount}
+          accentTextClass={
+            isMaya
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-blue-600 dark:text-blue-400"
+          }
+          shieldIconClass={isMaya ? "text-emerald-500" : "text-blue-500"}
+        />
 
-          <Group justify="space-between" align="center">
-            <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-              Order Number
-            </Text>
-            <Text size="xs" fw={700} ff="monospace">
-              {order.orderNumber}
-            </Text>
-          </Group>
-
-          {order.paymentReference && (
-            <Group justify="space-between" align="center">
-              <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-                Reference ID
-              </Text>
-              <Text size="xs" fw={700} ff="monospace" className="text-blue-600 dark:text-blue-400">
-                {order.paymentReference}
-              </Text>
-            </Group>
-          )}
-
-          <Divider className="border-slate-200 dark:border-white/10" />
-
-          <Group justify="space-between" align="baseline">
-            <div>
-              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-                Total Amount Due
-              </Text>
-              {order.itemCount !== undefined && (
-                <Text size="11px" c="dimmed">
-                  {order.itemCount} items reserved
-                </Text>
-              )}
-            </div>
-            <Text
-              size="xl"
-              fw={800}
-              ff="monospace"
-              className="text-blue-600 dark:text-blue-400"
-            >
-              {formatCurrency(order.totalPrice)}
-            </Text>
-          </Group>
-        </Paper>
-
-        {errorMessage && (          <Alert
+        {errorMessage && (
+          <Alert
             color="red"
             variant="light"
             radius="md"
@@ -269,23 +227,21 @@ export function SimulatedGcashModal({
           </Alert>
         )}
 
-        <div className="space-y-2.5 pt-1">
-          <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-            Complete Payment
-          </Text>
-
+        <Stack gap="xs">
           <Button
             fullWidth
             size="md"
             radius="md"
-            color="blue"
+            color={brandColor}
             loading={submittingOutcome === "success"}
-            disabled={Boolean(submittingOutcome && submittingOutcome !== "success")}
+            disabled={Boolean(
+              submittingOutcome && submittingOutcome !== "success"
+            )}
             leftSection={<CheckCircle2 size={16} />}
             onClick={() => handleSimulateOutcome("success")}
-            className="font-semibold text-xs"
+            className="min-h-11 font-semibold text-xs"
           >
-            Confirm & Pay ({formatCurrency(order.totalPrice)})
+            Confirm &amp; Pay ({formatCurrency(order.totalPrice)})
           </Button>
 
           <Button
@@ -295,12 +251,15 @@ export function SimulatedGcashModal({
             color="gray"
             variant="default"
             loading={submittingOutcome === "failed"}
-            disabled={Boolean(submittingOutcome && submittingOutcome !== "failed")}
+            disabled={Boolean(
+              submittingOutcome && submittingOutcome !== "failed"
+            )}
             onClick={() => handleSimulateOutcome("failed")}
+            className="min-h-11"
           >
             Cancel
           </Button>
-        </div>
+        </Stack>
       </Stack>
     </Modal>
   );

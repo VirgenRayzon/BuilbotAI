@@ -10,6 +10,14 @@ import { collection, doc, getDoc, getDocs, query, where } from "firebase/firesto
 import { useFirestore, useUser } from "@/firebase";
 import { inventoryItemPath, inventoryItemsPath } from "@/lib/inventory-paths";
 import { useToast } from "@/hooks/use-toast";
+import { ToastAction } from "@/components/ui/toast";
+import {
+  clampCartQuantity,
+  isCartItemInStock,
+  mergeGuestAndUserCartState,
+  reconcileSelectedIds,
+  removeOrderedItemsFromCart,
+} from "@/lib/cart-state";
 
 export type EcommerceItemKind = "custom-build" | "prebuilt" | "part";
 
@@ -64,6 +72,8 @@ export interface EcommerceCartItem {
   kind: EcommerceItemKind;
   name: string;
   price: number;
+  originalPrice?: number;
+  stock?: number;
   quantity: number;
   imageUrl?: string;
   category?: string;
@@ -77,7 +87,9 @@ export interface EcommerceCartItem {
 export type ShippingMethodId = "standard_courier" | "sameday_express" | "store_pickup";
 export type PaymentMethodId =
   | "cod"
+  | "qrph_simulated"
   | "gcash_simulated"
+  | "maya_simulated"
   | "paymongo_simulated"
   | "card_simulated"
   | "gcash"
@@ -106,6 +118,7 @@ export interface MockEcommerceOrder {
   createdAt: string;
   items: EcommerceCartItem[];
   shippingMethod: ShippingMethodId;
+  prebuiltShippingMethod?: ShippingMethodId;
   courierName: string;
   trackingNumber: string;
   estimatedDelivery: string;
@@ -115,7 +128,9 @@ export interface MockEcommerceOrder {
   paymentReference: string;
   paymentStatus:
     | "Paid (Verified)"
+    | "Paid (QR Ph)"
     | "Paid (GCash)"
+    | "Paid (Maya)"
     | "Paid (PayMongo)"
     | "Payment Pending"
     | "Payment Failed"
@@ -139,14 +154,25 @@ interface EcommerceContextType {
   cart: EcommerceCartItem[];
   cartCount: number;
   subtotal: number;
-  isCartOpen: boolean;
-  setIsCartOpen: (open: boolean) => void;
+  selectedCartItemIds: string[];
+  selectedCartItems: EcommerceCartItem[];
+  selectedCartCount: number;
+  selectedSubtotal: number;
+  isAllSelected: boolean;
+  isPartiallySelected: boolean;
+  appliedVoucherCode: string | null;
+  setAppliedVoucherCode: (code: string | null) => void;
+  buyNowItem: EcommerceCartItem | null;
+  clearBuyNowItem: () => void;
+  toggleCartItemSelection: (id: string) => void;
+  selectAllCartItems: (selected: boolean) => void;
+  removeSelectedFromCart: () => void;
   isCheckoutOpen: boolean;
   setIsCheckoutOpen: (open: boolean) => void;
   activeReceiptOrder: MockEcommerceOrder | null;
   setActiveReceiptOrder: (order: MockEcommerceOrder | null) => void;
   orders: MockEcommerceOrder[];
-  addToCart: (item: Omit<EcommerceCartItem, "quantity"> & { quantity?: number }, openDrawer?: boolean) => void;
+  addToCart: (item: Omit<EcommerceCartItem, "quantity"> & { quantity?: number }) => void;
   buyNow: (item: Omit<EcommerceCartItem, "quantity"> & { quantity?: number }) => void;
   removeFromCart: (id: string) => void;
   updateQuantity: (id: string, quantity: number) => void;
@@ -160,6 +186,7 @@ interface EcommerceContextType {
       createdAt?: string;
       trackingNumber?: string;
       paymentReference?: string;
+      checkoutSource?: "cart" | "buy_now";
     }
   ) => MockEcommerceOrder;
   advanceOrderStage: (orderId: string) => void;
@@ -167,12 +194,27 @@ interface EcommerceContextType {
 }
 
 const CART_STORAGE_KEY = "buildbot_ecommerce_cart_v1";
+const CART_SELECTION_STORAGE_KEY = "buildbot_ecommerce_cart_selection_v1";
+const VOUCHER_STORAGE_KEY = "buildbot_ecommerce_voucher_v1";
+const BUY_NOW_STORAGE_KEY = "buildbot_ecommerce_buy_now_v1";
 const ORDERS_STORAGE_KEY = "buildbot_ecommerce_orders_v2";
 
 type EcommerceStorageScope = "guest" | `user:${string}`;
 
 function getCartStorageKey(scope: EcommerceStorageScope): string {
   return `${CART_STORAGE_KEY}:${scope}`;
+}
+
+function getCartSelectionStorageKey(scope: EcommerceStorageScope): string {
+  return `${CART_SELECTION_STORAGE_KEY}:${scope}`;
+}
+
+function getVoucherStorageKey(scope: EcommerceStorageScope): string {
+  return `${VOUCHER_STORAGE_KEY}:${scope}`;
+}
+
+function getBuyNowStorageKey(scope: EcommerceStorageScope): string {
+  return `${BUY_NOW_STORAGE_KEY}:${scope}`;
 }
 
 function getOrdersStorageKey(scope: EcommerceStorageScope): string {
@@ -267,8 +309,10 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
     return user?.uid ? (`user:${user.uid}` as const) : "guest";
   }, [user]);
   const [cart, setCart] = useState<EcommerceCartItem[]>([]);
+  const [selectedCartItemIds, setSelectedCartItemIds] = useState<string[]>([]);
+  const [appliedVoucherCode, setAppliedVoucherCodeState] = useState<string | null>(null);
+  const [buyNowItem, setBuyNowItemState] = useState<EcommerceCartItem | null>(null);
   const [orders, setOrders] = useState<MockEcommerceOrder[]>(DEFAULT_DEMO_ORDERS);
-  const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpenState] = useState(false);
   const [activeReceiptOrder, setActiveReceiptOrder] = useState<MockEcommerceOrder | null>(null);
   const [loadedScope, setLoadedScope] = useState<EcommerceStorageScope | null>(null);
@@ -281,7 +325,6 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
     (open: boolean) => {
       setIsCheckoutOpenState(open);
       if (open) {
-        setIsCartOpen(false);
         router.push("/checkout");
       }
     },
@@ -297,12 +340,14 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
     backfillingRef.current = false;
 
     if (didSwitchUsers) {
-      setIsCartOpen(false);
       setIsCheckoutOpenState(false);
       setActiveReceiptOrder(null);
     }
 
     let nextCart: EcommerceCartItem[] = [];
+    let nextSelectedIds: string[] = [];
+    let nextVoucherCode: string | null = null;
+    let nextBuyNowItem: EcommerceCartItem | null = null;
     let nextOrders: MockEcommerceOrder[] = DEFAULT_DEMO_ORDERS;
 
     try {
@@ -316,6 +361,73 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
         if (Array.isArray(parsed)) {
           nextCart = parsed;
         }
+      }
+
+      const savedSelection = window.localStorage.getItem(getCartSelectionStorageKey(storageScope));
+      if (savedSelection !== null) {
+        const parsedSel = JSON.parse(savedSelection);
+        if (Array.isArray(parsedSel)) {
+          nextSelectedIds = reconcileSelectedIds(nextCart, parsedSel);
+        }
+      } else {
+        nextSelectedIds = reconcileSelectedIds(
+          nextCart,
+          nextCart.map((item) => item.id)
+        );
+      }
+
+      const savedVoucher = window.localStorage.getItem(getVoucherStorageKey(storageScope));
+      if (savedVoucher) {
+        nextVoucherCode = savedVoucher.trim().toUpperCase() || null;
+      }
+
+      const savedBuyNow = window.sessionStorage.getItem(getBuyNowStorageKey(storageScope));
+      if (savedBuyNow) {
+        const parsedBuyNow = JSON.parse(savedBuyNow);
+        if (parsedBuyNow && typeof parsedBuyNow === "object" && parsedBuyNow.id) {
+          nextBuyNowItem = parsedBuyNow as EcommerceCartItem;
+        }
+      }
+
+      // Merge guest cart, selections, voucher, and pending Buy Now item when signing in.
+      if (storageScope.startsWith("user:")) {
+        const guestCartRaw = window.localStorage.getItem(getCartStorageKey("guest"));
+        const guestSelRaw = window.localStorage.getItem(getCartSelectionStorageKey("guest"));
+        const guestVoucherRaw = window.localStorage.getItem(getVoucherStorageKey("guest"));
+        const guestBuyNowRaw = window.sessionStorage.getItem(getBuyNowStorageKey("guest"));
+
+        const guestCart: EcommerceCartItem[] = guestCartRaw ? JSON.parse(guestCartRaw) : [];
+        const validGuestCart = Array.isArray(guestCart) ? guestCart : [];
+        const guestSelectedIds: string[] = guestSelRaw
+          ? JSON.parse(guestSelRaw)
+          : validGuestCart.map((item) => item.id);
+        const guestVoucher = guestVoucherRaw ? guestVoucherRaw.trim().toUpperCase() || null : null;
+
+        if (validGuestCart.length > 0 || guestVoucher) {
+          const merged = mergeGuestAndUserCartState({
+            guestCart: validGuestCart,
+            guestSelectedIds: Array.isArray(guestSelectedIds) ? guestSelectedIds : [],
+            guestVoucherCode: guestVoucher,
+            userCart: nextCart,
+            userSelectedIds: nextSelectedIds,
+            userVoucherCode: nextVoucherCode,
+          });
+          nextCart = merged.cart;
+          nextSelectedIds = merged.selectedIds;
+          nextVoucherCode = merged.appliedVoucherCode;
+        }
+
+        if (!nextBuyNowItem && guestBuyNowRaw) {
+          const parsedGuestBuyNow = JSON.parse(guestBuyNowRaw);
+          if (parsedGuestBuyNow && typeof parsedGuestBuyNow === "object" && parsedGuestBuyNow.id) {
+            nextBuyNowItem = parsedGuestBuyNow as EcommerceCartItem;
+          }
+        }
+
+        window.localStorage.removeItem(getCartStorageKey("guest"));
+        window.localStorage.removeItem(getCartSelectionStorageKey("guest"));
+        window.localStorage.removeItem(getVoucherStorageKey("guest"));
+        window.sessionStorage.removeItem(getBuyNowStorageKey("guest"));
       }
 
       const savedOrders = window.localStorage.getItem(getOrdersStorageKey(storageScope));
@@ -334,6 +446,9 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
       raw: JSON.stringify(nextCart),
     };
     setCart(nextCart);
+    setSelectedCartItemIds(nextSelectedIds);
+    setAppliedVoucherCodeState(nextVoucherCode);
+    setBuyNowItemState(nextBuyNowItem);
     setOrders(nextOrders);
     setLoadedScope(storageScope);
   }, [storageScope]);
@@ -344,6 +459,7 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
     const needsBackfill = cart.some(
       (item) =>
         isInvalidPlaceholderUrl(item.imageUrl) ||
+        (item.kind === "part" && typeof item.stock !== "number") ||
         item.components?.some(
           (sub) =>
             isInvalidPlaceholderUrl(sub.imageUrl) ||
@@ -356,10 +472,11 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     backfillingRef.current = true;
 
-    const resolvePartImageFromFirestore = async (
+    const resolvePartDetailsFromFirestore = async (
       categoryLabel: string,
-      partName: string
-    ): Promise<string | undefined> => {
+      partName: string,
+      productId?: string
+    ): Promise<{ imageUrl?: string; stock?: number; productId?: string }> => {
       const cleanCat = categoryLabel.replace(/\s*#\d+$/, "").trim();
       const collectionMap: Record<string, string> = {
         cpu: "CPU",
@@ -374,6 +491,22 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
       const collectionName = collectionMap[cleanCat.toLowerCase()] || cleanCat;
 
       try {
+        if (productId) {
+          const byProductIdQ = query(
+            collection(firestore, inventoryItemsPath(collectionName)),
+            where("productId", "==", productId)
+          );
+          const byProductIdSnap = await getDocs(byProductIdQ);
+          if (!byProductIdSnap.empty) {
+            const data = byProductIdSnap.docs[0].data();
+            return {
+              imageUrl: data.imageUrl || data.images?.[0],
+              stock: typeof data.stock === "number" ? data.stock : undefined,
+              productId: typeof data.productId === "string" ? data.productId : undefined,
+            };
+          }
+        }
+
         const canonicalQ = query(
           collection(firestore, inventoryItemsPath(collectionName)),
           where("name", "==", partName)
@@ -381,8 +514,11 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
         const canonicalSnap = await getDocs(canonicalQ);
         if (!canonicalSnap.empty) {
           const data = canonicalSnap.docs[0].data();
-          const img = data.imageUrl || data.images?.[0];
-          if (img) return img;
+          return {
+            imageUrl: data.imageUrl || data.images?.[0],
+            stock: typeof data.stock === "number" ? data.stock : undefined,
+            productId: typeof data.productId === "string" ? data.productId : undefined,
+          };
         }
 
         if (!partName.includes("/")) {
@@ -391,13 +527,16 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
           );
           if (canonicalDoc.exists()) {
             const data = canonicalDoc.data();
-            const img = data.imageUrl || data.images?.[0];
-            if (img) return img;
+            return {
+              imageUrl: data.imageUrl || data.images?.[0],
+              stock: typeof data.stock === "number" ? data.stock : undefined,
+              productId: typeof data.productId === "string" ? data.productId : undefined,
+            };
           }
         }
       } catch {
       }
-      return undefined;
+      return {};
     };
 
     const runBackfill = async () => {
@@ -406,19 +545,54 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
         const updatedCart = await Promise.all(
           cart.map(async (item) => {
             let nextItemImage = item.imageUrl;
-            if (isInvalidPlaceholderUrl(nextItemImage)) {
-              if (item.kind === "part" && item.category) {
-                const found = await resolvePartImageFromFirestore(item.category, item.name);
-                nextItemImage = found || getEcommerceFallbackImage(item.category, item.kind);
-              } else {
-                nextItemImage = getEcommerceFallbackImage(item.category, item.kind);
+            let nextStock = item.stock;
+            let nextProductId = item.productId;
+            let nextQuantity = item.quantity;
+
+            const needsPartLookup =
+              item.kind === "part" &&
+              Boolean(item.category) &&
+              (isInvalidPlaceholderUrl(nextItemImage) || typeof nextStock !== "number");
+
+            if (needsPartLookup && item.category) {
+              const details = await resolvePartDetailsFromFirestore(
+                item.category,
+                item.name,
+                item.productId
+              );
+              if (isInvalidPlaceholderUrl(nextItemImage)) {
+                nextItemImage =
+                  details.imageUrl || getEcommerceFallbackImage(item.category, item.kind);
+                changed = true;
               }
+              if (typeof nextStock !== "number" && typeof details.stock === "number") {
+                nextStock = details.stock;
+                changed = true;
+                if (nextStock > 0 && nextQuantity > nextStock) {
+                  nextQuantity = clampCartQuantity(nextQuantity, nextStock);
+                }
+              }
+              if (!nextProductId && details.productId) {
+                nextProductId = details.productId;
+                changed = true;
+              }
+            } else if (isInvalidPlaceholderUrl(nextItemImage)) {
+              nextItemImage = getEcommerceFallbackImage(item.category, item.kind);
               changed = true;
             }
 
             if (!item.components || item.components.length === 0) {
-              return nextItemImage !== item.imageUrl
-                ? { ...item, imageUrl: nextItemImage }
+              return nextItemImage !== item.imageUrl ||
+                nextStock !== item.stock ||
+                nextProductId !== item.productId ||
+                nextQuantity !== item.quantity
+                ? {
+                    ...item,
+                    imageUrl: nextItemImage,
+                    stock: nextStock,
+                    productId: nextProductId,
+                    quantity: nextQuantity,
+                  }
                 : item;
             }
 
@@ -430,9 +604,13 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
                 ) {
                   return sub;
                 }
-                const foundImg = await resolvePartImageFromFirestore(sub.category, sub.name);
+                const details = await resolvePartDetailsFromFirestore(
+                  sub.category,
+                  sub.name,
+                  sub.productId
+                );
                 const resolvedSubImg =
-                  foundImg || getEcommerceFallbackImage(sub.category, "part");
+                  details.imageUrl || getEcommerceFallbackImage(sub.category, "part");
                 if (resolvedSubImg !== sub.imageUrl) {
                   changed = true;
                   return { ...sub, imageUrl: resolvedSubImg };
@@ -444,6 +622,9 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
             return {
               ...item,
               imageUrl: nextItemImage,
+              stock: nextStock,
+              productId: nextProductId,
+              quantity: nextQuantity,
               components: updatedComponents,
             };
           })
@@ -451,6 +632,7 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
 
         if (!cancelled && changed) {
           setCart(updatedCart);
+          setSelectedCartItemIds((prev) => reconcileSelectedIds(updatedCart, prev));
         }
       } finally {
         backfillingRef.current = false;
@@ -467,23 +649,36 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated || !storageScope || typeof window === "undefined") return;
     const cartKey = getCartStorageKey(storageScope);
+    const selectionKey = getCartSelectionStorageKey(storageScope);
+    const voucherKey = getVoucherStorageKey(storageScope);
+
     const handleStorage = (event: StorageEvent) => {
-      if (event.storageArea !== window.localStorage || event.key !== cartKey) return;
+      if (event.storageArea !== window.localStorage) return;
       try {
-        const nextCart = event.newValue ? JSON.parse(event.newValue) : [];
-        if (Array.isArray(nextCart)) {
-          lastPersistedCartRef.current = {
-            scope: storageScope,
-            raw: JSON.stringify(nextCart),
-          };
-          setCart(nextCart);
+        if (event.key === cartKey) {
+          const nextCart = event.newValue ? JSON.parse(event.newValue) : [];
+          if (Array.isArray(nextCart)) {
+            lastPersistedCartRef.current = {
+              scope: storageScope,
+              raw: JSON.stringify(nextCart),
+            };
+            setCart(nextCart);
+            setSelectedCartItemIds((prev) => reconcileSelectedIds(nextCart, prev));
+          }
+        } else if (event.key === selectionKey) {
+          const nextSel = event.newValue ? JSON.parse(event.newValue) : [];
+          if (Array.isArray(nextSel)) {
+            setSelectedCartItemIds(reconcileSelectedIds(cart, nextSel));
+          }
+        } else if (event.key === voucherKey) {
+          setAppliedVoucherCodeState(event.newValue ? event.newValue.trim().toUpperCase() : null);
         }
       } catch {
       }
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, [hydrated, storageScope]);
+  }, [cart, hydrated, storageScope]);
 
   useEffect(() => {
     if (!hydrated || !storageScope || typeof window === "undefined") return;
@@ -505,15 +700,72 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated || !storageScope || typeof window === "undefined") return;
     try {
+      window.localStorage.setItem(
+        getCartSelectionStorageKey(storageScope),
+        JSON.stringify(selectedCartItemIds)
+      );
+    } catch (error) {
+      console.warn("Failed to persist cart selection:", error);
+    }
+  }, [selectedCartItemIds, hydrated, storageScope]);
+
+  useEffect(() => {
+    if (!hydrated || !storageScope || typeof window === "undefined") return;
+    try {
+      const key = getVoucherStorageKey(storageScope);
+      if (appliedVoucherCode) {
+        window.localStorage.setItem(key, appliedVoucherCode);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch (error) {
+      console.warn("Failed to persist voucher:", error);
+    }
+  }, [appliedVoucherCode, hydrated, storageScope]);
+
+  useEffect(() => {
+    if (!hydrated || !storageScope || typeof window === "undefined") return;
+    try {
+      const key = getBuyNowStorageKey(storageScope);
+      if (buyNowItem) {
+        window.sessionStorage.setItem(key, JSON.stringify(buyNowItem));
+      } else {
+        window.sessionStorage.removeItem(key);
+      }
+    } catch (error) {
+      console.warn("Failed to persist Buy Now item:", error);
+    }
+  }, [buyNowItem, hydrated, storageScope]);
+
+  useEffect(() => {
+    if (!hydrated || !storageScope || typeof window === "undefined") return;
+    try {
       window.localStorage.setItem(getOrdersStorageKey(storageScope), JSON.stringify(orders));
     } catch (error) {
       console.warn("Failed to persist orders:", error);
     }
   }, [orders, hydrated, storageScope]);
 
+  const setAppliedVoucherCode = useCallback((code: string | null) => {
+    setAppliedVoucherCodeState(code ? code.trim().toUpperCase() : null);
+  }, []);
+
+  const clearBuyNowItem = useCallback(() => {
+    setBuyNowItemState(null);
+  }, []);
+
   const addToCart = useCallback(
-    (item: Omit<EcommerceCartItem, "quantity"> & { quantity?: number }, openDrawer = true) => {
-      const qtyToAdd = Math.max(1, item.quantity || 1);
+    (item: Omit<EcommerceCartItem, "quantity"> & { quantity?: number }) => {
+      if (!isCartItemInStock(item)) {
+        toast({
+          title: "Out of Stock",
+          description: `${item.name} is currently out of stock.`,
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const qtyToAdd = clampCartQuantity(item.quantity || 1, item.stock);
       const normalizedItemImage = isInvalidPlaceholderUrl(item.imageUrl)
         ? getEcommerceFallbackImage(item.category, item.kind)
         : item.imageUrl;
@@ -528,13 +780,18 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
         const existingIndex = prev.findIndex((i) => i.id === item.id && i.kind === item.kind);
         if (existingIndex > -1 && item.kind !== "custom-build") {
           const updated = [...prev];
+          const existing = updated[existingIndex];
+          const effectiveStock = typeof item.stock === "number" ? item.stock : existing.stock;
           updated[existingIndex] = {
-            ...updated[existingIndex],
-            quantity: updated[existingIndex].quantity + qtyToAdd,
-            imageUrl: normalizedItemImage || updated[existingIndex].imageUrl,
+            ...existing,
+            stock: effectiveStock,
+            originalPrice: item.originalPrice ?? existing.originalPrice,
+            productId: item.productId ?? existing.productId,
+            quantity: clampCartQuantity(existing.quantity + qtyToAdd, effectiveStock),
+            imageUrl: normalizedItemImage || existing.imageUrl,
             components: normalizedComponents?.length
               ? normalizedComponents
-              : updated[existingIndex].components,
+              : existing.components,
           };
           return updated;
         }
@@ -550,41 +807,106 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
         ];
       });
 
+      setSelectedCartItemIds((prev) =>
+        prev.includes(item.id) ? prev : [...prev, item.id]
+      );
+
       toast({
         title: "Added to Cart",
         description: `${item.name} (${qtyToAdd}x) has been added to your Netcodex cart.`,
+        action: (
+          <ToastAction altText="View Cart" onClick={() => router.push("/cart")}>
+            View Cart
+          </ToastAction>
+        ),
       });
-
-      if (openDrawer) {
-        setIsCartOpen(true);
-      }
     },
-    [toast]
+    [router, toast]
   );
 
   const buyNow = useCallback(
     (item: Omit<EcommerceCartItem, "quantity"> & { quantity?: number }) => {
-      addToCart(item, false);
-      setIsCartOpen(false);
+      if (!isCartItemInStock(item)) {
+        toast({
+          title: "Out of Stock",
+          description: `${item.name} is currently out of stock.`,
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const normalizedItemImage = isInvalidPlaceholderUrl(item.imageUrl)
+        ? getEcommerceFallbackImage(item.category, item.kind)
+        : item.imageUrl;
+      const normalizedComponents = item.components?.map((sub) => ({
+        ...sub,
+        imageUrl: isInvalidPlaceholderUrl(sub.imageUrl)
+          ? getEcommerceFallbackImage(sub.category, "part")
+          : sub.imageUrl,
+      }));
+
+      setBuyNowItemState({
+        ...item,
+        imageUrl: normalizedItemImage,
+        components: normalizedComponents,
+        quantity: clampCartQuantity(item.quantity || 1, item.stock),
+        includeAssembly: item.kind === "custom-build" ? true : item.includeAssembly,
+      });
       setActiveReceiptOrder(null);
       router.push("/checkout");
     },
-    [addToCart, router]
+    [router, toast]
   );
 
   const removeFromCart = useCallback((id: string) => {
     setCart((prev) => prev.filter((item) => item.id !== id));
+    setSelectedCartItemIds((prev) => prev.filter((selectedId) => selectedId !== id));
   }, []);
 
   const updateQuantity = useCallback((id: string, quantity: number) => {
     if (quantity <= 0) {
       setCart((prev) => prev.filter((item) => item.id !== id));
+      setSelectedCartItemIds((prev) => prev.filter((selectedId) => selectedId !== id));
       return;
     }
     setCart((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, quantity: Math.min(99, quantity) } : item))
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, quantity: clampCartQuantity(quantity, item.stock) }
+          : item
+      )
     );
   }, []);
+
+  const toggleCartItemSelection = useCallback(
+    (id: string) => {
+      const target = cart.find((item) => item.id === id);
+      if (!target || !isCartItemInStock(target)) return;
+      setSelectedCartItemIds((prev) =>
+        prev.includes(id) ? prev.filter((selectedId) => selectedId !== id) : [...prev, id]
+      );
+    },
+    [cart]
+  );
+
+  const selectAllCartItems = useCallback(
+    (selected: boolean) => {
+      if (!selected) {
+        setSelectedCartItemIds([]);
+        return;
+      }
+      setSelectedCartItemIds(
+        cart.filter((item) => isCartItemInStock(item)).map((item) => item.id)
+      );
+    },
+    [cart]
+  );
+
+  const removeSelectedFromCart = useCallback(() => {
+    const selectedSet = new Set(selectedCartItemIds);
+    setCart((prev) => prev.filter((item) => !selectedSet.has(item.id)));
+    setSelectedCartItemIds([]);
+  }, [selectedCartItemIds]);
 
   const toggleAssemblyOption = useCallback((id: string) => {
     setCart((prev) =>
@@ -596,6 +918,8 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
 
   const clearCart = useCallback(() => {
     setCart([]);
+    setSelectedCartItemIds([]);
+    setAppliedVoucherCodeState(null);
   }, []);
 
   const placeMockOrder = useCallback(
@@ -610,6 +934,7 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
         createdAt?: string;
         trackingNumber?: string;
         paymentReference?: string;
+        checkoutSource?: "cart" | "buy_now";
       }
     ): MockEcommerceOrder => {
       const randomSix = Math.floor(100000 + Math.random() * 900000);
@@ -620,28 +945,41 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
             ? "PICKUP-NCX"
             : "LBC-PH";
       const payPrefix = payload.paymentMethod.toUpperCase().replace("_", "");
+      const { checkoutSource = "cart", ...orderPayload } = payload;
 
       const newOrder: MockEcommerceOrder = {
-        ...payload,
-        id: payload.id || `ec-order-${Date.now()}`,
-        firestoreOrderId: payload.firestoreOrderId,
-        orderNumber: payload.orderNumber || `BB-${randomSix}`,
-        createdAt: payload.createdAt || new Date().toISOString(),
+        ...orderPayload,
+        id: orderPayload.id || `ec-order-${Date.now()}`,
+        firestoreOrderId: orderPayload.firestoreOrderId,
+        orderNumber: orderPayload.orderNumber || `BB-${randomSix}`,
+        createdAt: orderPayload.createdAt || new Date().toISOString(),
         trackingNumber:
-          payload.trackingNumber ||
+          orderPayload.trackingNumber ||
           `${courierPrefix}-${Math.floor(1000000 + Math.random() * 9000000)}`,
         paymentReference:
-          payload.paymentReference ||
+          orderPayload.paymentReference ||
           `${payPrefix}-${Math.floor(1000000000 + Math.random() * 9000000000)}`,
       };
 
       setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
-      setCart([]);
+
+      if (checkoutSource === "buy_now") {
+        setBuyNowItemState(null);
+      } else {
+        const orderedIds = orderPayload.items.map((item) => item.id);
+        const orderedSet = new Set(orderedIds);
+        setCart((prevCart) => prevCart.filter((item) => !orderedSet.has(item.id)));
+        setSelectedCartItemIds((prevSelected) =>
+          prevSelected.filter((id) => !orderedSet.has(id))
+        );
+        setAppliedVoucherCodeState(null);
+      }
+
       setActiveReceiptOrder(newOrder);
 
       return newOrder;
     },
-    []
+    [selectedCartItemIds]
   );
 
   const advanceOrderStage = useCallback(
@@ -682,13 +1020,52 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
     [cart]
   );
 
+  const selectedCartItems = useMemo(() => {
+    const selectedSet = new Set(selectedCartItemIds);
+    return cart.filter((item) => selectedSet.has(item.id) && isCartItemInStock(item));
+  }, [cart, selectedCartItemIds]);
+
+  const selectableCartItems = useMemo(
+    () => cart.filter((item) => isCartItemInStock(item)),
+    [cart]
+  );
+
+  const selectedCartCount = useMemo(
+    () => selectedCartItems.reduce((acc, item) => acc + item.quantity, 0),
+    [selectedCartItems]
+  );
+
+  const selectedSubtotal = useMemo(
+    () => selectedCartItems.reduce((acc, item) => acc + item.price * item.quantity, 0),
+    [selectedCartItems]
+  );
+
+  const isAllSelected =
+    selectableCartItems.length > 0 &&
+    selectedCartItems.length === selectableCartItems.length;
+
+  const isPartiallySelected =
+    selectedCartItems.length > 0 &&
+    selectedCartItems.length < selectableCartItems.length;
+
   const value = useMemo(
     () => ({
       cart,
       cartCount,
       subtotal,
-      isCartOpen,
-      setIsCartOpen,
+      selectedCartItemIds,
+      selectedCartItems,
+      selectedCartCount,
+      selectedSubtotal,
+      isAllSelected,
+      isPartiallySelected,
+      appliedVoucherCode,
+      setAppliedVoucherCode,
+      buyNowItem,
+      clearBuyNowItem,
+      toggleCartItemSelection,
+      selectAllCartItems,
+      removeSelectedFromCart,
       isCheckoutOpen,
       setIsCheckoutOpen,
       activeReceiptOrder,
@@ -708,7 +1085,19 @@ export function EcommerceProvider({ children }: { children: React.ReactNode }) {
       cart,
       cartCount,
       subtotal,
-      isCartOpen,
+      selectedCartItemIds,
+      selectedCartItems,
+      selectedCartCount,
+      selectedSubtotal,
+      isAllSelected,
+      isPartiallySelected,
+      appliedVoucherCode,
+      setAppliedVoucherCode,
+      buyNowItem,
+      clearBuyNowItem,
+      toggleCartItemSelection,
+      selectAllCartItems,
+      removeSelectedFromCart,
       isCheckoutOpen,
       setIsCheckoutOpen,
       activeReceiptOrder,

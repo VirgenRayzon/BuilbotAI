@@ -13,7 +13,6 @@ import { Button, Paper, Skeleton, Text, Title } from "@mantine/core";
 import { SignOutLoader } from "@/components/auth/sign-out-loader";
 import { SignOutTransitionContext } from "@/context/sign-out-transition";
 import { EcommerceProvider } from "@/context/ecommerce-context";
-import { CartDrawer } from "@/components/ecommerce/cart-drawer";
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const { loading, status, authUser, profile } = useUserProfile();
@@ -37,7 +36,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   const isAuthPage = ['/signin', '/signup', '/system-access'].includes(pathname);
-  const isPublicCatalog = pathname === '/parts' || pathname.startsWith('/parts/') || pathname === '/pre-builts' || pathname.startsWith('/pre-builts/') || pathname === '/checkout' || pathname.startsWith('/q/');
+  const isPublicCatalog = pathname === '/parts' || pathname.startsWith('/parts/') || pathname === '/pre-builts' || pathname.startsWith('/pre-builts/') || pathname === '/cart' || pathname === '/checkout' || pathname.startsWith('/q/');
   const isCustomerSignInPage = pathname === '/signin';
 
   useEffect(() => {
@@ -99,7 +98,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <SignOutLoader visible={signOutStartedAt !== null} />
 
           {signOutStartedAt === null && !isHeaderHidden && <Header />}
-          {signOutStartedAt === null && <CartDrawer />}
           <main className={cn(
             "flex-1",
             isHeaderHidden ? "min-h-screen" : "min-h-[calc(100vh-4rem)] pt-16",

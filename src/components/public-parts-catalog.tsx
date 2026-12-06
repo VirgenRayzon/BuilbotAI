@@ -150,20 +150,17 @@ export function PublicPartsCatalog({ products, initialPage, isAdminPreview = fal
   const handleQuickAdd = (product: PublicCatalogPart) => {
     if (!product.inStock) return;
     requireAuth(() => {
-      addToCart(
-        {
-          id: `part-${product.productId}`,
-          productId: product.productId,
-          kind: 'part',
-          name: product.name,
-          price: product.price,
-          category: product.category,
-          brand: product.brand,
-          sku: product.sku,
-          imageUrl: product.imageUrl,
-        },
-        true
-      );
+      addToCart({
+        id: `part-${product.productId}`,
+        productId: product.productId,
+        kind: 'part',
+        name: product.name,
+        price: product.price,
+        category: product.category,
+        brand: product.brand,
+        sku: product.sku,
+        imageUrl: product.imageUrl,
+      });
     });
   };
 

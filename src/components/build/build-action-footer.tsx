@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import { ActionIcon, Badge, Button, Group, Modal, Paper, ScrollArea, Stack, Text, TextInput, ThemeIcon, Title, Tooltip } from "@mantine/core";
@@ -130,7 +130,7 @@ export function BuildActionFooter({
       onIncompleteAction();
       return;
     }
-    addToCart(buildEcommercePayload(), true);
+    addToCart(buildEcommercePayload());
   };
 
   const handleBuyRigNow = () => {

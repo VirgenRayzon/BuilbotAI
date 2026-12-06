@@ -17,7 +17,7 @@ import { ArrowRight, BookMarked, CheckCircle2, MapPin, Plus } from "lucide-react
 import type { ShippingAddress } from "@/context/ecommerce-context";
 import type { SavedAddress } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { PH_REGIONS } from "../checkout-constants";
+import { PH_REGIONS, NETCODEX_STORE_LOCATION } from "../checkout-constants";
 
 interface CheckoutAddressSectionProps {
   isStorePickup: boolean;
@@ -55,15 +55,11 @@ export function CheckoutAddressSection({
         <Group gap={6}>
           <MapPin size={15} className="text-cyan-500" />
           <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-            {isStorePickup ? "2. Pickup Contact" : "2. Delivery Address"}
+            {isStorePickup ? "Pickup Contact" : "Delivery Address"}
           </Text>
         </Group>
-
         {!isStorePickup && (
-          <Link
-            href="/profile?tab=address-book"
-            className="text-xs text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 font-semibold whitespace-nowrap"
-          >
+          <Link href="/profile?tab=address-book" className="text-xs text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 font-semibold whitespace-nowrap">
             <BookMarked size={13} />
             <span>Manage Address Book</span>
             <ArrowRight size={11} />
@@ -146,25 +142,39 @@ export function CheckoutAddressSection({
       )}
 
       {isStorePickup ? (
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-          <TextInput
-            label="Recipient Full Name"
-            size="sm"
-            radius="md"
-            value={address.fullName}
-            onChange={(e) => updateField("fullName", e.currentTarget.value)}
-            required
-          />
-          <TextInput
-            label="Mobile Number (PH)"
-            size="sm"
-            radius="md"
-            placeholder="+63 9XX XXX XXXX"
-            value={address.phone}
-            onChange={(e) => updateField("phone", e.currentTarget.value)}
-            required
-          />
-        </SimpleGrid>
+        <div className="space-y-3">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <TextInput
+              label="Recipient Full Name"
+              size="sm"
+              radius="md"
+              value={address.fullName}
+              onChange={(e) => updateField("fullName", e.currentTarget.value)}
+              required
+            />
+            <TextInput
+              label="Mobile Number (PH)"
+              size="sm"
+              radius="md"
+              placeholder="+63 9XX XXX XXXX"
+              value={address.phone}
+              onChange={(e) => updateField("phone", e.currentTarget.value)}
+              required
+            />
+          </SimpleGrid>
+
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-3 text-xs space-y-0.5">
+            <Text size="xs" fw={700} className="text-slate-900 dark:text-slate-100">
+              {NETCODEX_STORE_LOCATION.storeName}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {NETCODEX_STORE_LOCATION.fullAddress}
+            </Text>
+            <Text size="11px" className="text-cyan-600 dark:text-cyan-400 font-medium">
+              Hours: {NETCODEX_STORE_LOCATION.hours} · {NETCODEX_STORE_LOCATION.phone}
+            </Text>
+          </div>
+        </div>
       ) : (
         (savedAddresses.length === 0 || selectedAddressId === "custom") && (
           <div className="space-y-4 pt-2 border-t border-slate-200/80 dark:border-white/10">

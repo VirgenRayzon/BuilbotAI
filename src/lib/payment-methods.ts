@@ -15,9 +15,55 @@ export interface PaymentMethodDefinition {
   isSimulated: boolean;
   enabled: boolean;
   initialPaymentStatus: PaymentStatus;
+  logoSrc?: string;
 }
 
 export const PAYMENT_METHOD_REGISTRY: Record<PaymentMethod, PaymentMethodDefinition> = {
+  qrph_simulated: {
+    id: 'qrph_simulated',
+    label: 'QR Ph',
+    shortLabel: 'QR Ph',
+    badgeText: 'Scan to Pay',
+    description:
+      'Scan with any QR Ph-enabled Philippine bank or e-wallet app.',
+    instructions:
+      'After placing your order, scan the generated QR Ph code to complete payment.',
+    requiresSimulationStep: true,
+    isSimulated: true,
+    enabled: true,
+    initialPaymentStatus: 'pending',
+    logoSrc: '/images/payments/qr-ph.svg',
+  },
+  gcash_simulated: {
+    id: 'gcash_simulated',
+    label: 'GCash',
+    shortLabel: 'GCash',
+    badgeText: 'e-Wallet',
+    description:
+      'Fast and secure e-wallet checkout via GCash.',
+    instructions:
+      'After placing your order, complete payment via GCash.',
+    requiresSimulationStep: true,
+    isSimulated: true,
+    enabled: true,
+    initialPaymentStatus: 'pending',
+    logoSrc: '/images/payments/gcash.png',
+  },
+  maya_simulated: {
+    id: 'maya_simulated',
+    label: 'Maya',
+    shortLabel: 'Maya',
+    badgeText: 'e-Wallet',
+    description:
+      'Fast and secure e-wallet checkout via Maya.',
+    instructions:
+      'After placing your order, complete payment via Maya.',
+    requiresSimulationStep: true,
+    isSimulated: true,
+    enabled: true,
+    initialPaymentStatus: 'pending',
+    logoSrc: '/images/payments/maya.png',
+  },
   cod: {
     id: 'cod',
     label: 'Cash on Delivery',
@@ -32,20 +78,6 @@ export const PAYMENT_METHOD_REGISTRY: Record<PaymentMethod, PaymentMethodDefinit
     enabled: true,
     initialPaymentStatus: 'unpaid',
   },
-  gcash_simulated: {
-    id: 'gcash_simulated',
-    label: 'GCash (E-Wallet)',
-    shortLabel: 'GCash',
-    badgeText: 'Instant Payment',
-    description:
-      'Fast and secure e-wallet checkout via GCash QR and mobile payment.',
-    instructions:
-      'After placing your order, complete payment via GCash.',
-    requiresSimulationStep: true,
-    isSimulated: true,
-    enabled: true,
-    initialPaymentStatus: 'pending',
-  },
   paymongo_simulated: {
     id: 'paymongo_simulated',
     label: 'PayMongo (Card, Maya, QRPh)',
@@ -57,7 +89,7 @@ export const PAYMENT_METHOD_REGISTRY: Record<PaymentMethod, PaymentMethodDefinit
       'After placing your order, proceed to PayMongo to complete payment.',
     requiresSimulationStep: true,
     isSimulated: true,
-    enabled: true,
+    enabled: false,
     initialPaymentStatus: 'pending',
   },
   card_simulated: {
@@ -79,9 +111,17 @@ export const PAYMENT_METHODS_LIST: PaymentMethodDefinition[] = Object.values(
   PAYMENT_METHOD_REGISTRY
 );
 
+export const CHECKOUT_PAYMENT_METHODS: PaymentMethodDefinition[] = [
+  PAYMENT_METHOD_REGISTRY.qrph_simulated,
+  PAYMENT_METHOD_REGISTRY.gcash_simulated,
+  PAYMENT_METHOD_REGISTRY.maya_simulated,
+];
+
 export function isSimulatedPaymentMethod(method?: PaymentMethod): boolean {
   return (
+    method === 'qrph_simulated' ||
     method === 'gcash_simulated' ||
+    method === 'maya_simulated' ||
     method === 'paymongo_simulated' ||
     method === 'card_simulated'
   );
@@ -162,6 +202,7 @@ export interface AuthoritativeOrderTotalsInput {
     buildType?: 'custom-build' | 'prebuilt' | 'part' | 'additional';
   }>;
   shippingMethod?: ShippingMethod;
+  prebuiltShippingMethod?: ShippingMethod;
   includeCrateProtection?: boolean;
   voucherCode?: string | null;
 }
@@ -178,9 +219,24 @@ export function cartSupportsCrateProtection(
   );
 }
 
+export function isPrebuiltLineItem(item: {
+  kind?: 'custom-build' | 'prebuilt' | 'part';
+  buildType?: 'custom-build' | 'prebuilt' | 'part' | 'additional';
+}): boolean {
+  return item.kind === 'prebuilt' || item.buildType === 'prebuilt';
+}
+
+export function normalizePrebuiltShippingMethod(
+  method?: ShippingMethod
+): ShippingMethod {
+  return method === 'standard_courier' ? 'standard_courier' : 'store_pickup';
+}
+
 export interface AuthoritativeOrderTotals {
   subtotal: number;
   shippingFee: number;
+  package1ShippingFee: number;
+  package2ShippingFee: number;
   protectionFee: number;
   discountAmount: number;
   appliedVoucherCode: string | null;
@@ -197,12 +253,33 @@ export function calculateAuthoritativeOrderTotals(
     return sum + price * qty;
   }, 0);
 
-  const selectedShipping =
-    input.shippingMethod && input.shippingMethod in SHIPPING_METHODS_CONFIG
-      ? SHIPPING_METHODS_CONFIG[input.shippingMethod]
-      : SHIPPING_METHODS_CONFIG.store_pickup;
+  const hasPrebuilt = input.items.some(isPrebuiltLineItem);
+  const hasNonPrebuilt = input.items.some((item) => !isPrebuiltLineItem(item));
 
-  const shippingFee = selectedShipping.fee;
+  const primaryMethod: ShippingMethod =
+    input.shippingMethod && input.shippingMethod in SHIPPING_METHODS_CONFIG
+      ? input.shippingMethod
+      : 'store_pickup';
+
+  let package1ShippingFee = 0;
+  let package2ShippingFee = 0;
+
+  if (hasPrebuilt && hasNonPrebuilt) {
+    package1ShippingFee = SHIPPING_METHODS_CONFIG[primaryMethod].fee;
+    const prebuiltMethod = normalizePrebuiltShippingMethod(
+      input.prebuiltShippingMethod
+    );
+    package2ShippingFee = SHIPPING_METHODS_CONFIG[prebuiltMethod].fee;
+  } else if (hasPrebuilt) {
+    const prebuiltMethod = normalizePrebuiltShippingMethod(
+      input.prebuiltShippingMethod ?? primaryMethod
+    );
+    package1ShippingFee = SHIPPING_METHODS_CONFIG[prebuiltMethod].fee;
+  } else {
+    package1ShippingFee = SHIPPING_METHODS_CONFIG[primaryMethod].fee;
+  }
+
+  const shippingFee = package1ShippingFee + package2ShippingFee;
   const protectionFee =
     input.includeCrateProtection && cartSupportsCrateProtection(input.items)
       ? CRATE_PROTECTION_FEE
@@ -226,6 +303,8 @@ export function calculateAuthoritativeOrderTotals(
   return {
     subtotal,
     shippingFee,
+    package1ShippingFee,
+    package2ShippingFee,
     protectionFee,
     discountAmount,
     appliedVoucherCode,
@@ -252,8 +331,12 @@ export function generateSimulatedPaymentReference(
   const randomPart = Math.random().toString(36).substring(2, 8).toUpperCase();
 
   switch (method) {
+    case 'qrph_simulated':
+      return `QRPH-${datePart}-${randomPart}`;
     case 'gcash_simulated':
       return `GCASH-${datePart}-${randomPart}`;
+    case 'maya_simulated':
+      return `MAYA-${datePart}-${randomPart}`;
     case 'paymongo_simulated':
       return `PM-${datePart}-${randomPart}`;
     case 'card_simulated':
@@ -281,22 +364,39 @@ export function getPaymentStatusInfo(
   const resolvedMethod: PaymentMethod = paymentMethod ?? 'cod';
   const resolvedStatus: PaymentStatus = paymentStatus ?? 'unpaid';
   const canRetry =
-    resolvedMethod === 'gcash_simulated' || resolvedMethod === 'paymongo_simulated';
+    resolvedMethod === 'qrph_simulated' ||
+    resolvedMethod === 'gcash_simulated' ||
+    resolvedMethod === 'maya_simulated' ||
+    resolvedMethod === 'paymongo_simulated';
 
   switch (resolvedStatus) {
     case 'paid':
       return {
         status: 'paid',
-        label: resolvedMethod === 'cod' ? 'Cash Collected (COD)' : resolvedMethod === 'gcash_simulated' ? 'Paid (GCash)'
-          : resolvedMethod === 'paymongo_simulated' ? 'Paid (PayMongo)' : 'Paid',
+        label:
+          resolvedMethod === 'cod'
+            ? 'Cash Collected (COD)'
+            : resolvedMethod === 'qrph_simulated'
+              ? 'Paid (QR Ph)'
+              : resolvedMethod === 'gcash_simulated'
+                ? 'Paid (GCash)'
+                : resolvedMethod === 'maya_simulated'
+                  ? 'Paid (Maya)'
+                  : resolvedMethod === 'paymongo_simulated'
+                    ? 'Paid (PayMongo)'
+                    : 'Paid',
         shortLabel: resolvedMethod === 'cod' ? 'Collected (COD)' : 'Paid',
         color: 'teal',
         description:
-          resolvedMethod === 'gcash_simulated'
-            ? 'GCash payment verified.'
-            : resolvedMethod === 'paymongo_simulated'
-              ? 'PayMongo payment verified.'
-              : 'Payment has been received and confirmed.',
+          resolvedMethod === 'qrph_simulated'
+            ? 'QR Ph payment verified.'
+            : resolvedMethod === 'gcash_simulated'
+              ? 'GCash payment verified.'
+              : resolvedMethod === 'maya_simulated'
+                ? 'Maya payment verified.'
+                : resolvedMethod === 'paymongo_simulated'
+                  ? 'PayMongo payment verified.'
+                  : 'Payment has been received and confirmed.',
         badgeClassName: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
         canRetrySimulatedPayment: false,
       };
@@ -307,11 +407,15 @@ export function getPaymentStatusInfo(
         shortLabel: 'Pay Pending',
         color: 'yellow',
         description:
-          resolvedMethod === 'gcash_simulated'
-            ? 'Awaiting completion in the GCash checkout.'
-            : resolvedMethod === 'paymongo_simulated'
-              ? 'Awaiting completion in the PayMongo checkout.'
-              : 'Awaiting payment confirmation.',
+          resolvedMethod === 'qrph_simulated'
+            ? 'Awaiting completion in the QR Ph checkout.'
+            : resolvedMethod === 'gcash_simulated'
+              ? 'Awaiting completion in the GCash checkout.'
+              : resolvedMethod === 'maya_simulated'
+                ? 'Awaiting completion in the Maya checkout.'
+                : resolvedMethod === 'paymongo_simulated'
+                  ? 'Awaiting completion in the PayMongo checkout.'
+                  : 'Awaiting payment confirmation.',
         badgeClassName: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
         canRetrySimulatedPayment: canRetry,
       };

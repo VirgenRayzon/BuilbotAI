@@ -12,7 +12,9 @@ export function computeOrderHoldExpiresAt(
   if (normalized === "cod") return null;
 
   if (
+    normalized !== "qrph_simulated" &&
     normalized !== "gcash_simulated" &&
+    normalized !== "maya_simulated" &&
     normalized !== "paymongo_simulated" &&
     normalized !== "card_simulated"
   ) {

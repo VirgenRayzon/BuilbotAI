@@ -36,21 +36,18 @@ export function PublicPartPage({
   const handleAddPartToCart = () => {
     if (!product.inStock) return;
     requireAuth(() => {
-      addToCart(
-        {
-          id: `part-${product.productId}`,
-          productId: product.productId,
-          kind: 'part',
-          name: product.name,
-          price: product.price,
-          quantity,
-          category: product.category,
-          brand: product.brand,
-          sku: product.sku,
-          imageUrl: primaryImage,
-        },
-        true
-      );
+      addToCart({
+        id: `part-${product.productId}`,
+        productId: product.productId,
+        kind: 'part',
+        name: product.name,
+        price: product.price,
+        quantity,
+        category: product.category,
+        brand: product.brand,
+        sku: product.sku,
+        imageUrl: primaryImage,
+      });
     });
   };
 

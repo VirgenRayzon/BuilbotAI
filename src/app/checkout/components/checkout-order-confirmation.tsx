@@ -61,9 +61,13 @@ export function CheckoutOrderConfirmation({
           <div className="space-y-3">
             <Text size="xs" className="leading-relaxed">
               Your order is reserved, but the{" "}
-              {order.paymentMethod === "paymongo_simulated"
-                ? "PayMongo"
-                : "GCash"}{" "}
+              {order.paymentMethod === "qrph_simulated"
+                ? "QR Ph"
+                : order.paymentMethod === "maya_simulated"
+                  ? "Maya"
+                  : order.paymentMethod === "paymongo_simulated"
+                    ? "PayMongo"
+                    : "GCash"}{" "}
               payment was{" "}
               <strong>
                 {order.paymentStatus === "Payment Failed" ? "declined" : "cancelled"}
@@ -73,14 +77,22 @@ export function CheckoutOrderConfirmation({
             <Group gap="sm">
               <Button
                 size="xs"
-                color={order.paymentMethod === "paymongo_simulated" ? "teal" : "blue"}
+                color={
+                  order.paymentMethod === "qrph_simulated"
+                    ? "cyan"
+                    : order.paymentMethod === "maya_simulated"
+                      ? "teal"
+                      : "blue"
+                }
                 radius="md"
                 leftSection={<RefreshCw size={13} />}
                 onClick={onRetryPayment}
               >
-                {order.paymentMethod === "paymongo_simulated"
-                  ? "Retry PayMongo"
-                  : "Retry GCash"}
+                {order.paymentMethod === "qrph_simulated"
+                  ? "Retry QR Ph"
+                  : order.paymentMethod === "maya_simulated"
+                    ? "Retry Maya"
+                    : "Retry GCash"}
               </Button>
               <Button
                 size="xs"
@@ -269,24 +281,11 @@ export function CheckoutOrderConfirmation({
       </Paper>
 
       <Group justify="space-between" pt="xs">
-        <Button
-          variant="default"
-          size="sm"
-          radius="md"
-          onClick={onContinueShopping}
-          className="h-11"
-        >
+        <Button variant="default" size="sm" radius="md" onClick={onContinueShopping} className="h-11">
           Continue Shopping
         </Button>
         {isAuthenticated && (
-          <Button
-            color="cyan"
-            size="sm"
-            radius="md"
-            rightSection={<ArrowRight size={14} />}
-            onClick={onViewOrderHistory}
-            className="h-11"
-          >
+          <Button color="cyan" size="sm" radius="md" rightSection={<ArrowRight size={14} />} onClick={onViewOrderHistory} className="h-11">
             View Order History
           </Button>
         )}
