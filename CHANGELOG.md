@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2026-12-06]
+
+### Features
+- **ecommerce**: Overhaul cart, checkout, and payment modal flows ([d15e75f](https://github.com/VirgenRayzon/BuilbotAI/commit/d15e75f))
+
 ## [2026-11-25]
 
 ### Bug Fixes
