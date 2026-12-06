@@ -679,6 +679,7 @@ BuilbotAI
 │   ├── contact-inquiries-setup.md
 │   ├── data-flow-diagram.md
 │   ├── database_scalability_plan.md
+│   ├── feature-audit-2026-10-01-to-2026-12-06.md
 │   ├── finetuned-gemini-system-report.md
 │   ├── firebase-and-data.md
 │   ├── firestore-data-map.md
