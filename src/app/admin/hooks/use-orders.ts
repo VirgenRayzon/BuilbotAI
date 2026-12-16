@@ -24,7 +24,7 @@ import {
     confirmOrderPhysicalStockReturn,
     sweepExpiredPendingOrders,
 } from '@/app/checkout-actions';
-import { getOrderFulfillmentStage, getOrderFulfillmentStageLabel } from '@/lib/order-workflow';
+import { getOrderFulfillmentStageLabel } from '@/lib/order-workflow';
 import { manageReservation, clearAllOrders } from '../reservation-actions';
 import { refundOrderByStaff, reconcileOrderRefundByStaff } from '../order-refund-actions';
 
@@ -173,6 +173,7 @@ export function useOrders(_profile?: UserProfile | null) {
             const result = await manageReservation({ orderId, action, idToken, operation: operationFor(orderId, { action }) });
             if (!result.success) throw new Error(result.error);
             clearOperation(orderId, { action });
+            setRefreshTrigger(v => v + 1);
             const label =
                 action === 'archive' ? 'Archived' : action === 'restore' ? 'Restored' : 'Deleted';
             toast({
@@ -211,6 +212,7 @@ export function useOrders(_profile?: UserProfile | null) {
                         : `Order ${orderId.substring(0, 8)} status updated to ${newStatus}.`,
             });
             clearOperation(orderId, { newStatus });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             console.error('Error updating order status:', error);
@@ -251,6 +253,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 description: `Payment request recorded for order ${orderId.substring(0, 8)}. Its current payment status is shown on the order.`,
             });
             clearOperation(orderId, { newPaymentStatus, reason: reason || "" });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             console.error('Error updating order payment status:', error);
@@ -290,6 +293,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 title: 'Fulfillment Updated',
                 description: `Order moved to ${stageLabel}.`,
             });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             console.error('handleUpdateFulfillmentStage error:', error);
@@ -331,6 +335,7 @@ export function useOrders(_profile?: UserProfile | null) {
                     : `Refund recorded (${result.reference}).`,
             });
             clearOperation(orderId, { refund: input });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             toast({
@@ -366,6 +371,7 @@ export function useOrders(_profile?: UserProfile | null) {
                           ? result.requiresReference ? 'The outcome is unconfirmed. Find the refund ID in PayMongo and use Verify Pending Refund. The hold remains in place.' : 'PayMongo is still processing this refund.'
                           : 'Pending refund status was reconciled.',
             });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             toast({
@@ -388,6 +394,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 title: 'Physical Stock Restored',
                 description: `Physical return confirmed for order ${orderId.slice(0, 8)}. Warehouse stock has been restored.`,
             });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             console.error('Confirm physical stock return error:', error);
@@ -414,6 +421,7 @@ export function useOrders(_profile?: UserProfile | null) {
                         ? `Auto-cancelled ${result.cancelledCount} expired unpaid online order(s) and restored stock.`
                         : `Scanned ${result.scannedCount ?? 0} pending order(s); no expired online holds found.`,
             });
+            setRefreshTrigger(v => v + 1);
             return result.cancelledCount;
         } catch (error) {
             toast({
@@ -438,6 +446,7 @@ export function useOrders(_profile?: UserProfile | null) {
                 title: 'Orders Purged',
                 description: `Successfully removed all ${result.count ?? 0} order(s) and reservation(s) from the system.`,
             });
+            setRefreshTrigger(v => v + 1);
             return true;
         } catch (error) {
             console.error('Clear all orders failed:', error);

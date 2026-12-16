@@ -217,6 +217,7 @@ export type Order = {
   stockExceptions?: Array<{ path: string; quantity: number }>;
   createdAt: any;
   updatedAt?: any;
+  querySchemaVersion?: number;
 };
 
 export type OrderFulfillmentStage =

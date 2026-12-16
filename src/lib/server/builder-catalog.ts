@@ -1,9 +1,12 @@
-import 'server-only';
 import { getAdminFirestore } from '@/firebase/server-init';
 import type { Part } from '@/lib/types';
 import { INVENTORY_CATEGORY_SLUGS, inventoryItemsPath } from '@/lib/inventory-paths';
 import { getCatalogMeta } from './catalog-meta-store';
 import { createBuilderCatalogReader } from './builder-catalog-reader';
+
+let currentGeneration = 0;
+let lastLoadedAt: number | null = null;
+let activeInFlightCount = 0;
 
 const defaultBuilderCatalogReader = createBuilderCatalogReader({
   loader: fetchBuilderCatalog,
@@ -15,8 +18,8 @@ const defaultBuilderCatalogReader = createBuilderCatalogReader({
 
 function serializeDate(value: unknown): string | undefined {
   if (!value) return undefined;
-  if (typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
-    const date: unknown = value.toDate();
+  if (typeof value === 'object' && 'toDate' in value && typeof (value as { toDate?: () => unknown }).toDate === 'function') {
+    const date: unknown = (value as { toDate: () => unknown }).toDate();
     return date instanceof Date ? date.toISOString() : undefined;
   }
   if (value instanceof Date) return value.toISOString();
@@ -62,9 +65,28 @@ async function fetchBuilderCatalog(): Promise<Part[]> {
 }
 
 export async function getBuilderCatalog(): Promise<Part[]> {
-  return defaultBuilderCatalogReader.getBuilderCatalog();
+  activeInFlightCount += 1;
+  try {
+    const parts = await defaultBuilderCatalogReader.getBuilderCatalog();
+    lastLoadedAt = Date.now();
+    return parts;
+  } finally {
+    activeInFlightCount = Math.max(0, activeInFlightCount - 1);
+  }
 }
 
 export function clearBuilderCatalogCache() {
+  currentGeneration += 1;
+  lastLoadedAt = null;
   defaultBuilderCatalogReader.clearBuilderCatalogCache();
+}
+
+export function getBuilderCatalogCacheInfo() {
+  const cached = defaultBuilderCatalogReader.getCache().getCachedVersion() !== null;
+  return {
+    cached,
+    generation: currentGeneration,
+    ageMs: cached && lastLoadedAt !== null ? Date.now() - lastLoadedAt : null,
+    inFlight: activeInFlightCount > 0,
+  };
 }

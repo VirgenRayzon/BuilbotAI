@@ -17,7 +17,7 @@ export async function getOrderActivity(input: z.infer<typeof requestSchema>) {
     const orderSnap = await orderRef.get();
     if (!orderSnap.exists) throw new Error('Order not found.');
     const orderData = orderSnap.data();
-    if (!isStaff && orderData?.userId !== decoded.uid) {
+    if (!isStaff && (orderData?.userId !== decoded.uid || orderData?.isArchived)) {
       throw new Error('Only staff or the order owner can read order activity.');
     }
     const page = async (audit: boolean) => {

@@ -301,19 +301,25 @@ export async function autoCancelExpiredOrderInternal(options: {
   }
 }
 
+export interface OrderSweepResult {
+  success: boolean;
+  scannedCount: number;
+  cancelledCount: number;
+  failedCount: number;
+  hasMore: boolean;
+  checkpointId: string;
+  error?: string;
+}
+
 export async function runExpiredOrdersSweep(
   actorUid: string = "system_cron",
   batchSize: number = 100,
   maxBatches: number = 50
-): Promise<{
-  success: boolean;
-  scannedCount: number;
-  cancelledCount: number;
-  error?: string;
-}> {
+): Promise<OrderSweepResult> {
   const firestore = getAdminFirestore();
   let scannedCount = 0;
   let cancelledCount = 0;
+  let failedCount = 0;
   const processedOrderIds = new Set<string>();
 
   try {
@@ -355,6 +361,8 @@ export async function runExpiredOrdersSweep(
           });
           if (res.success && res.cancelled) {
             cancelledCount += 1;
+          } else if (!res.success) {
+            failedCount += 1;
           }
         }
       }
@@ -408,6 +416,8 @@ export async function runExpiredOrdersSweep(
           });
           if (res.success && res.cancelled) {
             cancelledCount += 1;
+          } else if (!res.success) {
+            failedCount += 1;
           }
         }
       }
@@ -415,13 +425,23 @@ export async function runExpiredOrdersSweep(
       if (snap.size < batchSize) break;
     }
 
-    return { success: true, scannedCount, cancelledCount };
+    return {
+      success: true,
+      scannedCount,
+      cancelledCount,
+      failedCount,
+      hasMore: false,
+      checkpointId: "order_expiration",
+    };
   } catch (error) {
     console.error("Failed to sweep expired pending orders:", error);
     return {
       success: false,
       scannedCount,
       cancelledCount,
+      failedCount,
+      hasMore: false,
+      checkpointId: "order_expiration",
       error:
         error instanceof Error
           ? error.message

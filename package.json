@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
+    "test:order-security": "npx -y firebase-tools@latest emulators:exec --project demo-buildbot-qr --config firebase.qr-test.json --only firestore,auth \"node execution/verify_order_database.mjs\"",
+    "test:qr": "npx -y firebase-tools@latest emulators:exec --project demo-buildbot-qr --config firebase.qr-test.json --only firestore,auth \"node execution/verify_qr_feature.mjs\"",
     "changelog": "node execution/update_changelog.js",
     "prepare": "husky"
   },

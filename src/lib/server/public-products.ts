@@ -11,6 +11,7 @@ import { includedCpuCoolerName } from '../included-cpu-cooler';
 import { revalidateTag } from 'next/cache';
 import { VersionedServerCache } from './catalog-cache';
 import { getCatalogMeta } from './catalog-meta-store';
+import { clearBuilderCatalogCache } from './builder-catalog';
 
 export const PUBLIC_PARTS_CACHE_TAG = 'public-parts-catalog';
 export const COMPATIBILITY_SPEC_KEYS = [
@@ -227,5 +228,10 @@ export async function listPublicPartsCatalog(): Promise<PublicCatalogPart[]> {
 }
 
 export function invalidatePublicPartsCatalog() {
+  try {
+    clearBuilderCatalogCache();
+  } catch {
+    /* ignore outside server context */
+  }
   defaultPublicPartsCatalogReader.invalidatePublicPartsCatalog();
 }

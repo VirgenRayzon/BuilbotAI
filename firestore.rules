@@ -39,13 +39,13 @@ rules_version = '2';
 //   - processedAt: timestamp (required on update)
 //
 // Collection: orders/{orderId}
-// Document ID: Auto-generated ID (Server Admin SDK create only)
+// Document ID: Auto-generated ID (Server Admin SDK create, update, delete only)
 // Fields: orderNumber, userId (immutable), userEmail, items (list <= 100),
 //         totalPrice (>= 0), status, fulfillmentStage, paymentStatus,
-//         createdAt (immutable), updatedAt, etc.
+//         isArchived (bool), createdAt (immutable), updatedAt, etc.
 // Subcollections:
-//   - activity/{eventId}: order activity ledger (owner/staff read, staff write)
-//   - assembly/{rigId}: per-rig assembly verification (owner/staff read, staff write)
+//   - activity/{eventId}: order activity ledger (owner/staff read, server-only write)
+//   - assembly/{rigId}: per-rig assembly verification (owner/staff read, server-only write)
 //
 // Collection: system_notifications/{notifId}
 // Fields: id, type, actorId, actorName, title, message, targetId,
@@ -151,6 +151,25 @@ service cloud.firestore {
       ]);
     }
 
+    function isCurrentOrderStaff() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (
+          (request.auth.token.get('isManager', false) == true &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isManager', false) == true) ||
+          (request.auth.token.get('isSuperAdmin', false) == true &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isSuperAdmin', false) == true)
+        ) &&
+        (request.auth.token.get('isManager', false) == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isManager', false)) &&
+        (request.auth.token.get('isSuperAdmin', false) == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isSuperAdmin', false));
+    }
+
+    function isOrderOwner(orderId) {
+      return exists(/databases/$(database)/documents/orders/$(orderId)) &&
+        get(/databases/$(database)/documents/orders/$(orderId)).data.get('userId', '') == request.auth.uid &&
+        get(/databases/$(database)/documents/orders/$(orderId)).data.get('isArchived', false) == false;
+    }
+
     // =========================================================================
     // Domain Validators
     // =========================================================================
@@ -228,31 +247,6 @@ service cloud.firestore {
         (data.status == 'rejected'
           ? !('newKey' in data)
           : ('newKey' in data && data.newKey is string && data.newKey.size() >= 1 && data.newKey.size() <= 64));
-    }
-
-    function isValidOrderUpdate(data) {
-      return data.userId is string &&
-        data.userId.size() >= 1 &&
-        data.userId.size() <= 128 &&
-        data.status in ['pending', 'building', 'finished building', 'cancelled'] &&
-        data.totalPrice is number &&
-        data.totalPrice >= 0 &&
-        data.items is list &&
-        data.items.size() <= 100 &&
-        (!('fulfillmentStage' in data) || data.fulfillmentStage in [
-          'order_placed', 'assembling_testing', 'out_for_delivery', 'delivered'
-        ]) &&
-        (!('paymentStatus' in data) || data.paymentStatus in [
-          'unpaid', 'pending', 'paid', 'failed', 'cancelled'
-        ]) &&
-        isValidOptionalString('cancellationReason', 0, 1000) &&
-        data.keys().size() <= 60;
-    }
-
-    function isValidOrderActivity(data) {
-      return data.keys().size() <= 20 &&
-        isValidOptionalString('details', 0, 2000) &&
-        isValidOptionalString('type', 1, 80);
     }
 
     function isValidSystemNotificationCreate(data) {
@@ -366,7 +360,7 @@ service cloud.firestore {
     // =========================================================================
     // Server-Only Operational, Registry, Cache, Rate-Limit, & Rollup Collections
     // =========================================================================
-
+    // Private allocation and routing metadata is accessed only by verified server code.
     match /catalogCounters/{id} { allow read, write: if false; }
     match /catalogOperations/{id} { allow read, write: if false; }
     match /catalogNames/{id} { allow read, write: if false; }
@@ -462,41 +456,17 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow create: if false;
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isManager());
-      allow update: if isAuthenticated() && (
-        (
-          resource.data.userId == request.auth.uid &&
-          resource.data.status == 'pending' &&
-          request.resource.data.status == 'cancelled' &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
-        ) ||
-        (
-          isManager() &&
-          isValidOrderUpdate(request.resource.data) &&
-          areImmutableFieldsUnchanged(['userId', 'createdAt'])
-        )
-      );
-      allow delete: if isSuperAdmin();
+      allow read: if request.auth != null && ((resource.data.get('userId', '') == request.auth.uid && resource.data.get('isArchived', false) == false) || isCurrentOrderStaff());
+      allow create, update, delete: if false;
 
       match /activity/{eventId} {
-        allow read: if isAuthenticated() &&
-          exists(/databases/$(database)/documents/orders/$(orderId)) &&
-          (get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid || isManager());
-        allow create, update: if isManager() &&
-          exists(/databases/$(database)/documents/orders/$(orderId)) &&
-          isValidOrderActivity(request.resource.data);
-        allow delete: if false;
+        allow read: if request.auth != null && (isOrderOwner(orderId) || isCurrentOrderStaff());
+        allow create, update, delete: if false;
       }
 
       match /assembly/{rigId} {
-        allow read: if isAuthenticated() &&
-          exists(/databases/$(database)/documents/orders/$(orderId)) &&
-          (get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid || isManager());
-        allow create, update: if isManager() &&
-          exists(/databases/$(database)/documents/orders/$(orderId)) &&
-          request.resource.data.keys().size() <= 30;
-        allow delete: if false;
+        allow read: if request.auth != null && (isOrderOwner(orderId) || isCurrentOrderStaff());
+        allow create, update, delete: if false;
       }
     }
 
