@@ -506,6 +506,10 @@ BuilbotAI
 │       │   └── SKILL.md
 │       └── nextjs-best-practices
 │           └── SKILL.md
+├── .firebase
+│   └── studio-3150054754-c7d0b
+│       └── functions
+│           └── .env
 ├── .github
 │   └── workflows
 │       └── ci.yml
@@ -535,6 +539,7 @@ BuilbotAI
 │   └── icon.png
 ├── .vscode
 │   └── settings.json
+├── .worktrees
 ├── directives
 │   ├── admin_inventory_dialog_saving.md
 │   ├── admin_prebuilt_ai_assist.md
@@ -651,6 +656,7 @@ BuilbotAI
 │   │   │   ├── 2026-11-04-admin-verification-loader.md
 │   │   │   ├── 2026-11-04-loading-layouts.md
 │   │   │   ├── 2026-11-04-public-auth-flicker.md
+│   │   │   ├── 2026-11-05-database-integrity-and-scalability.md
 │   │   │   ├── 2026-11-06-inventory-catalog-scaling.md
 │   │   │   ├── 2026-11-07-public-feature-sign-in.md
 │   │   │   ├── 2026-11-08-deployment-handover-and-cleanup.md
@@ -665,7 +671,8 @@ BuilbotAI
 │   │       ├── 2026-11-24-cart-overhaul-design.md
 │   │       └── 2026-11-24-checkout-overhaul-design.md
 │   ├── test-cases
-│   │   └── all-pages-manual-test-cases.md
+│   │   ├── all-pages-manual-test-cases.md
+│   │   └── testing-framework-and-results.md
 │   ├── admin-order-phase-5.md
 │   ├── admin-order-phase-6-7.md
 │   ├── admin-order-phases-3-4.md
@@ -692,6 +699,7 @@ BuilbotAI
 │   ├── project_structure.md
 │   ├── qr_inventory_feature_plan.md
 │   ├── qr_system_improvement_plan.md
+│   ├── role-based-access-control.md
 │   ├── turnover-readiness-plan.md
 │   ├── ui-pages-and-overlays-audit.md
 │   └── user-guide.md
@@ -714,10 +722,9 @@ BuilbotAI
 │   ├── update_changelog.js
 │   ├── verify_inventory_hierarchy.ts
 │   ├── verify_legacy_path_retirement.ts
+│   ├── verify_order_database.mjs
 │   ├── verify_product_identities.ts
 │   └── verify_public_firestore_reads.ts
-├── playwright-report
-│   └── index.html
 ├── public
 │   ├── images
 │   │   └── payments
@@ -843,11 +850,12 @@ BuilbotAI
 │   │   │   │   └── sales-export
 │   │   │   │       └── route.ts
 │   │   │   ├── ai
-│   │   │   │   └── build-advisor
-│   │   │   │       ├── critique
-│   │   │   │       │   └── route.ts
-│   │   │   │       └── recommendations
-│   │   │   │           └── route.ts
+│   │   │   │   ├── build-advisor
+│   │   │   │   │   ├── critique
+│   │   │   │   │   │   └── route.ts
+│   │   │   │   │   └── recommendations
+│   │   │   │   │       └── route.ts
+│   │   │   │   └── live-build-recommendations
 │   │   │   ├── builder
 │   │   │   │   ├── download
 │   │   │   │   │   └── route.ts
@@ -904,6 +912,7 @@ BuilbotAI
 │   │   │   │   ├── use-filtered-inventory.ts
 │   │   │   │   └── use-inventory-query.ts
 │   │   │   ├── builder-page.tsx
+│   │   │   ├── catalog-actions.ts
 │   │   │   ├── loading.tsx
 │   │   │   └── page.tsx
 │   │   ├── cart
@@ -941,6 +950,7 @@ BuilbotAI
 │   │   ├── landing-video
 │   │   │   └── [name]
 │   │   │       └── route.ts
+│   │   ├── loading-audit-preview
 │   │   ├── parts
 │   │   │   ├── [productId]
 │   │   │   │   ├── loading.tsx
@@ -1002,6 +1012,7 @@ BuilbotAI
 │   │   ├── q
 │   │   │   └── [token]
 │   │   │       └── page.tsx
+│   │   ├── settings
 │   │   ├── signin
 │   │   │   └── page.tsx
 │   │   ├── signup
@@ -1027,6 +1038,7 @@ BuilbotAI
 │   │   ├── layout.tsx
 │   │   ├── loading.tsx
 │   │   ├── management-actions.ts
+│   │   ├── order-image-actions.ts
 │   │   ├── page.tsx
 │   │   ├── prebuilt-reservation-actions.ts
 │   │   ├── product-actions.ts
@@ -1290,6 +1302,7 @@ BuilbotAI
 │   │   ├── use-mobile.tsx
 │   │   ├── use-near-viewport.ts
 │   │   ├── use-order-details-modal.ts
+│   │   ├── use-order-item-images.ts
 │   │   ├── use-part-builder-compatibility.ts
 │   │   ├── use-part-form.ts
 │   │   ├── use-paymongo-checkout-modal.ts
@@ -1338,6 +1351,7 @@ BuilbotAI
 │       │   ├── ai-route-auth.ts
 │       │   ├── audit-log-queries.test.ts
 │       │   ├── audit-log-queries.ts
+│       │   ├── builder-catalog-pages.ts
 │       │   ├── builder-catalog-reader.ts
 │       │   ├── builder-catalog.ts
 │       │   ├── catalog-cache.test.ts
@@ -1351,6 +1365,7 @@ BuilbotAI
 │       │   ├── order-expiration-sweep.ts
 │       │   ├── order-operations.ts
 │       │   ├── order-payment-session.ts
+│       │   ├── order-queries.ts
 │       │   ├── order-refund-notifications.ts
 │       │   ├── order-refund-reconciliation.ts
 │       │   ├── paymongo.ts
@@ -1426,6 +1441,7 @@ BuilbotAI
 │       ├── order-operation-cache.ts
 │       ├── order-payment.ts
 │       ├── order-permissions.ts
+│       ├── order-query-fields.ts
 │       ├── order-receipt-pdf.ts
 │       ├── order-workflow.ts
 │       ├── parse-peso-budget.ts
@@ -1456,13 +1472,16 @@ BuilbotAI
 │       ├── validate-advisor-build.ts
 │       ├── vector-retriever.ts
 │       └── vertex-tuned-endpoint.ts
-├── test-results
-│   └── .last-run.json
 ├── tests
 │   ├── e2e
 │   │   ├── auth-guards-and-forms.spec.ts
 │   │   └── public-routes.spec.ts
+│   ├── builder-catalog.integration.ts
 │   ├── multi-instance-cache-coherence.test.ts
+│   ├── order-expiration.integration.ts
+│   ├── order-images.integration.ts
+│   ├── order-queries.integration.ts
+│   ├── order-security.integration.ts
 │   └── sales-export.spec.ts
 ├── .env
 ├── .env.example
@@ -1479,7 +1498,6 @@ BuilbotAI
 ├── firestore.indexes.json
 ├── firestore.rules
 ├── GEMINI.md
-├── grounding-debug.log
 ├── next-env.d.ts
 ├── next.config.ts
 ├── package-lock.json

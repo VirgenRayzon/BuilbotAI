@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2026-12-17]
+
+### Documentation
+- Add RBAC and testing framework documentation ([5f28a7b](https://github.com/VirgenRayzon/BuilbotAI/commit/5f28a7b))
+
 ## [2026-12-06]
 
 ### Features
@@ -146,6 +151,17 @@ All notable changes to this project will be documented in this file.
 
 ### Miscellaneous
 - Record and verify inventory scaling rollout ([0e37aa7](https://github.com/VirgenRayzon/BuilbotAI/commit/0e37aa7))
+
+## [2026-11-05]
+
+### Bug Fixes
+- Decouple order totals from paginated history ([5ed8ae8](https://github.com/VirgenRayzon/BuilbotAI/commit/5ed8ae8))
+- Process expiring order holds without starvation ([98e6d46](https://github.com/VirgenRayzon/BuilbotAI/commit/98e6d46))
+- Enforce server-only order mutations ([372ace4](https://github.com/VirgenRayzon/BuilbotAI/commit/372ace4))
+
+### Performance Improvements
+- Paginate builder catalog and separate recommendations ([97d1c67](https://github.com/VirgenRayzon/BuilbotAI/commit/97d1c67))
+- Scope customer order image reads ([e3baf46](https://github.com/VirgenRayzon/BuilbotAI/commit/e3baf46))
 
 ## [2026-11-04]
 
