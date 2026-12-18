@@ -1,4 +1,3 @@
-
 export type UserRole = 'guest' | 'user' | 'manager' | 'superadmin';
 
 export const getEffectiveRole = (profile: any): UserRole => {
@@ -10,15 +9,15 @@ export const getEffectiveRole = (profile: any): UserRole => {
 
 export const AuthPermissions = {
     canAccessAdmin: (role: UserRole) => role === 'manager' || role === 'superadmin',
-    
+
     isSuperAdmin: (role: UserRole) => role === 'superadmin',
-    
+
     isRegisteredUser: (role: UserRole) => role !== 'guest',
 
     isClientOnly: (role: UserRole) => role === 'user',
 
     canUseBuilder: (role: UserRole) => role === 'guest' || role === 'user',
-    
+
     isInclusive: (role: UserRole) => role !== 'guest'
 };
 
