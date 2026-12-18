@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2026-12-18]
+
+### Miscellaneous
+- Update ai-model-resolver and auth-utils ([d371798](https://github.com/VirgenRayzon/BuilbotAI/commit/d371798))
+
 ## [2026-12-17]
 
 ### Documentation
